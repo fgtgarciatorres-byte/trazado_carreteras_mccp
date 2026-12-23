@@ -4,6 +4,8 @@ Herramienta web para trazar carreteras convencionales (C-40 a C-100): planta, al
 
 Todo se calcula en el navegador: el terreno y el proyecto no se envían a ningún servidor.
 
+[Ver la presentación en vídeo](https://fgtgarciatorres-byte.github.io/trazado_carreteras_mccp/presentacion/Trazado_carreteras_presentacion.mp4) (1 min 42 s). La carretera y el terreno que aparecen son un ejemplo inventado, con el relieve exagerado 1,8 veces en las vistas 3D.
+
 ## Uso
 
 1. **Terreno.** Abre un ASC o GeoTIFF en UTM, o cartografía con curvas de nivel en 3D (DXF o DGN V7). Un DWG hay que guardarlo antes como DXF. También hay un terreno inventado para practicar.
