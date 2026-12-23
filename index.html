@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trazado de carreteras 3.1-IC</title>
+<meta name="description" content="Planta, alzado, secciones, cubicación, planos y anejos de carreteras convencionales, comprobados con la Norma 3.1-IC de 2016.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%2300529b'/%3E%3Cpath d='M10 28C10 16 22 16 22 4' fill='none' stroke='%23fff' stroke-width='6'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header>
+  <h1>Trazado 3.1-IC</h1>
+  <nav id="pasos" aria-label="Pasos"></nav>
+  <div class="proyecto"><button id="guardar" type="button">Guardar proyecto</button><button id="abrir" type="button">Abrir proyecto</button><input type="file" id="fproy" accept=".json" hidden></div>
+</header>
+<main>
+  <section id="lienzo" aria-label="Dibujo">
+    <canvas id="mapa" tabindex="0"></canvas>
+    <div id="herr"></div>
+    <div id="lec" aria-live="off"></div>
+    <div id="estado" role="status" aria-live="polite"></div>
+  </section>
+  <aside>
+    <div id="panel"></div>
+    <section id="norma" aria-label="Comprobación de la norma"></section>
+  </aside>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
