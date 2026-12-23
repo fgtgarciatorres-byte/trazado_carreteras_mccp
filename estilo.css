@@ -8,7 +8,7 @@ aside>*{min-width:0}h1{font-size:20px;font-weight:600;margin:10px 0;white-space:
 nav{display:flex;flex:1;align-self:stretch;overflow-x:auto}
 nav button{background:none;border:0;color:#d5dbdd;padding:12px 14px;font:inherit;white-space:nowrap;border-bottom:4px solid transparent;border-top:4px solid transparent}
 nav button[aria-current]{color:#fff;font-weight:600;border-bottom-color:#fff}nav button:disabled{color:#87939a}
-.proyecto{display:flex;gap:8px}.proyecto button{background:none;color:#fff;border-color:#87939a}
+.proyecto{display:flex;gap:8px}.proyecto button,.proyecto a{background:none;color:#fff;border-color:#87939a}.proyecto a{display:inline-flex;align-items:center;border:1px solid #87939a;border-radius:3px;padding:7px 12px;min-height:36px;text-decoration:none;white-space:nowrap}.proyecto a:hover{border-color:#fff}
 button{font:inherit;cursor:pointer;border:1px solid var(--linea);background:#fff;color:inherit;border-radius:3px;padding:7px 12px;min-height:36px}
 button:hover:not(:disabled){border-color:currentColor}button:disabled{cursor:default;opacity:.55}nav button:disabled{opacity:1}
 button.p{background:var(--senal);border-color:var(--senal);color:#fff;font-weight:600}
@@ -33,5 +33,6 @@ td input::placeholder{color:#6d777c}td button{padding:2px 8px;min-height:30px}
 .vol{display:grid;grid-template-columns:1fr auto;gap:2px 12px;font-variant-numeric:tabular-nums;margin-bottom:12px}.vol b{font-weight:600;text-align:right}
 .arch{list-style:none;padding:0;margin:0 0 12px}.arch li{border-bottom:1px solid var(--linea);padding:6px 0}a{color:var(--senal)}
 input[type=range]{padding:0;border:0}
-@media(max-width:860px){html,body{height:auto}main{grid-template-columns:minmax(0,1fr)}#lienzo{height:58vh;min-height:320px}aside{border-left:0;border-top:1px solid var(--linea);overflow:visible}header{gap:4px 12px;padding:0 10px}nav{order:3;flex-basis:100%}nav button{padding:10px}.proyecto{margin-left:auto}.proyecto button{padding:4px 8px;font-size:14px}}
+@media(max-width:1080px){header{gap:4px 12px;padding-top:6px}nav{order:3;flex-basis:100%}.proyecto{margin-left:auto}}
+@media(max-width:860px){html,body{height:auto}main{grid-template-columns:minmax(0,1fr)}#lienzo{height:58vh;min-height:320px}aside{border-left:0;border-top:1px solid var(--linea);overflow:visible}header{padding:6px 10px 0}nav{order:3;flex-basis:100%}nav button{padding:10px 7px}.proyecto{margin-left:auto;flex-wrap:wrap}.proyecto button,.proyecto a{padding:4px 8px;font-size:14px}}
 @media(prefers-reduced-motion:no-preference){#estado.t::after{content:"";display:block;height:3px;margin-top:10px;background:linear-gradient(90deg,#fff 0 60%,transparent 60%) 0/36px 3px;animation:v 1s linear infinite}@keyframes v{to{background-position:36px 0}}}
