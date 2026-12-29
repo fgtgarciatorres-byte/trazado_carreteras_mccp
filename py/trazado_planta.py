@@ -62,8 +62,15 @@ def ft(v):
     return float(np.interp(v, list(FT), list(FT.values())))
 
 
+def r_bombeo(vp):
+    """Radio desde el que la curva lleva bombeo y no peralte (tabla 4.5)."""
+    return 7500.0 if grupo(vp) == 2 else 3500.0
+
+
 def peralte(R, vp=60):
-    """Peralte (%) segun el radio (tabla 4.5)."""
+    """Peralte (%) segun el radio (tabla 4.5). Cero: la curva lleva bombeo, como una recta."""
+    if R >= r_bombeo(vp):
+        return 0.0
     if grupo(vp) == 2:
         return 8.0 if R <= 700 else 8 - 7.3 * (1 - 700 / R) ** 1.3 if R <= 5000 else 2.0
     if R <= 350:
@@ -249,6 +256,70 @@ class Eje:
         x, y, th, k = e.en(min(max(pk - e.pk, 0), e.L))
         return x + despl * math.sin(th), y - despl * math.cos(th), th, k
 
+    # -------------------------------------------------------------- consistencia (4.6)
+    def ccr(self):
+        """Tasa de cambio de curvatura (gon/km) de cada curva y media ponderada del tramo."""
+        o = [(c["i"], 63700 * c["D"] / (c["L1"] + c["Dc"] + c["L2"]), c["L1"] + c["Dc"] + c["L2"]) for c in self.curvas]
+        return o, sum(a * b for _, a, b in o) / sum(b for *_, b in o) if o else 0.0
+
+    def v85(self, paso=2.0):
+        """Velocidad de operacion estimada (km/h): (pk, sentido creciente, sentido decreciente).
+        Modelo de Perez-Zuriaga para carreteras convencionales espanolas (Rutas 154, 2013). Radios de 70 a 950 m:
+        por debajo se usa 70; por encima se trata como recta."""
+        s = np.unique(np.r_[np.arange(0, self.longitud, paso), self.longitud, [e.pk for e in self.elementos]])
+        C = []
+        for e in self.elementos:
+            if e.tipo == "circular" and 1 / abs(e.k0) < 950:
+                R = max(70.0, 1 / abs(e.k0))
+                C.append((e.pk, e.pk + e.L, R, 102.048 - 3990.26 / R if R <= 400 else 97.4254 - 3310.94 / R))
+        o = []
+        for sg in (1, -1):
+            v = np.full(len(s), 110.0)
+            for a, b, R, vc in C:                         # aceleracion al salir y deceleracion al entrar, m/s2
+                sal, ent = .41706 + 65.93588 / R, .313 + 114.436 / R
+                d0, d1 = (ent, sal) if sg > 0 else (sal, ent)
+                d = np.where(s < a, 2 * d0 * (a - s), np.where(s > b, 2 * d1 * (s - b), 0))
+                v = np.minimum(v, 3.6 * np.sqrt((vc / 3.6) ** 2 + d))
+            bor = [(None, 0.0)] + [(c, None) for c in C] + [(None, self.longitud)]
+            for i in range(len(bor) - 1):                 # velocidad que se alcanza en la recta segun su longitud
+                a, b = bor[i][0], bor[i + 1][0]
+                p, q = a[1] if a else 0.0, b[0] if b else self.longitud
+                ant = (a if sg > 0 else b) or (b if sg > 0 else a)
+                if ant:
+                    L = sum(max(0, min(q, e.pk + e.L) - max(p, e.pk)) for e in self.elementos if e.tipo != "clotoide")
+                    vt = ant[3] + (1 - math.exp(-(.00135 + (ant[2] - 100) * 7.00625e-6) * L)) * (110 - ant[3])
+                    m = (s > p) & (s < q); v[m] = np.minimum(v[m], max(vt, ant[3]))
+            o.append(v)
+        return s, o[0], o[1]
+
+    def consistencia(self):
+        """[(elemento, PK inicial, PK final, V85 maxima creciente, V85 maxima decreciente, admite 30 km/h)]"""
+        s, u, w = self.v85(); o = []
+        for e in self.elementos:
+            if e.tipo == "clotoide":
+                continue
+            m = (s >= e.pk + min(.5, e.L / 4)) & (s <= e.pk + e.L - min(.5, e.L / 4))
+            if not m.any():
+                m = np.zeros(len(s), bool); m[np.argmin(abs(s - e.pk - e.L / 2))] = True
+            amplio = e.L > RECTA_LIMITADA[self.vp] if e.tipo == "recta" else 1 / abs(e.k0) >= 2 * RMIN[self.vp]
+            o.append((f"V{e.vertice}" if e.tipo == "circular" else "recta", e.pk, e.pk + e.L, float(u[m].max()), float(w[m].max()), amplio))
+        return o
+
+    def comprobar_consistencia(self):
+        o = []
+        if self.curvas:
+            C, S = self.ccr(); i, v, _ = max(C, key=lambda q: abs(q[1] - S)); d = abs(v - S)
+            o.append(("CUMPLE" if d <= 360 else "AVISO", "consistencia", f"{'buena' if d <= 180 else 'aceptable' if d <= 360 else 'no aceptable'} por curvatura: la curva V{i} se aparta {d:.0f} gon/km de la media (buena hasta 180, aceptable hasta 360)"))
+        if self.vp >= 100 or not self.curvas:
+            return o
+        E = self.consistencia(); g = lambda q: 0 if q[0] <= 10 else 1 if q[0] <= 20 or (q[0] <= 30 and q[1]) else 2; nom = ("buena", "aceptable", "no aceptable")
+        L = [(max(e[3], e[4]) - self.vp, e[5], e) for e in E]; m = max(L, key=lambda q: (g(q), q[0])); n = g(m)
+        o.append(("CUMPLE" if n < 2 else "AVISO", "consistencia", f"{nom[n]} frente a Vp: V85 estimada de {m[0] + self.vp:.0f} km/h en {m[2][0]} PK {fpk(m[2][1])}, {m[0]:+.0f} sobre la de proyecto"))
+        if len(E) > 1:
+            d, a, b = max(((max(abs(p[k] - q[k]) for k in (3, 4)), p, q) for p, q in zip(E, E[1:])), key=lambda q: q[0]); n = 0 if d <= 10 else 1 if d <= 20 else 2
+            o.append(("CUMPLE" if n < 2 else "AVISO", "consistencia", f"{nom[n]} entre elementos seguidos: {d:.0f} km/h de {a[0]} PK {fpk(a[1])} a {b[0]} PK {fpk(b[1])} (buena hasta 10, aceptable hasta 20)"))
+        return o
+
     # -------------------------------------------------------------- comprobacion
     def comprobar(self):
         """Lista de (estado, donde, texto)."""
@@ -304,7 +375,7 @@ class Eje:
                 m = 700 if grupo(vp) == 2 else 2 * RMIN[vp]
                 for p, q in ((a, b), (b, a)):
                     add(q["R"] >= m, f"V{p['i']} a V{q['i']}", f"radio {q['R']:.0f} m tras recta de {L:.0f} m (mas de {RECTA_LIMITADA[vp]}): minimo {m} m (4.5)")
-        return o
+        return o + self.comprobar_consistencia()
 
 
 def fpk(pk):
@@ -315,7 +386,7 @@ def fpk(pk):
 # ------------------------------------------------------------------ Textos
 TILDES = {"minimo": "mínimo", "minima": "mínima", "minimos": "mínimos", "maximo": "máximo", "maxima": "máxima", "inclinacion": "inclinación", "concavo": "cóncavo", "arcen": "arcén",
           "deberia": "debería", "deberian": "deberían", "estan": "están", "aceleracion": "aceleración", "centrifuga": "centrífuga", "percepcion": "percepción", "transicion": "transición",
-          "angulo": "ángulo", "mas": "más", "asimetricas": "asimétricas", "simetricas": "simétricas", "cubicacion": "cubicación", "justificacion": "justificación", "limite": "límite", "vertices": "vértices"}
+          "angulo": "ángulo", "mas": "más", "asimetricas": "asimétricas", "desague": "desagüe", "linea": "línea",  "simetricas": "simétricas", "cubicacion": "cubicación", "justificacion": "justificación", "limite": "límite", "vertices": "vértices"}
 
 
 def tl(s):
@@ -451,8 +522,7 @@ def exportar(eje, carpeta, paso=20.0, epsg=4083):
         for c in eje.curvas:
             f.write(f"| V{c['i']} | {c['R']:.0f} | {c['p']:.2f} | {c['ve']:.1f} | {c['omega']:.2f} | "
                     f"{c['L1']:.2f} | {c['Dc']:.2f} | {c['L2']:.2f} |\n")
-        f.write("\n## Sin comprobar todavia\n\n- Visibilidad de parada: la calcula trazado_secciones.py\n- Consistencia del trazado (4.6), que necesita estimar la V85\n"
-                "- Recta de longitud ilimitada antes de la primera curva\n- Autopistas, autovias y carreteras multicarril\n")
+        f.write("\n## Sin comprobar todavia\n\n- Visibilidad de parada: la calcula trazado_secciones.py\n- Recta de longitud ilimitada antes de la primera curva\n- Autopistas, autovias y carreteras multicarril\n")
     return res
 
 

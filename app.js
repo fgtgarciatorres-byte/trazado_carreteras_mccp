@@ -8,7 +8,7 @@ const PASOS = ['Terreno', 'Planta', 'Alzado', 'Tierras', 'Planos'];
 const CLAVE = 'trazado31ic';
 
 /* ---- estado ---- */
-const nuevo = () => ({ vp: 60, vertices: [], rasante: null, tipo: { carril: 3.5, arcen: 1.5, berma: .75, cuneta: 0, firme: 0, desmonte: 1, terraplen: 1.5, bombeo: 2 }, paso: 20, cp: 1, datos: { titulo: '', centro: 'Máster ICCP - ULPGC', asignatura: '', autor: '', fecha: '', cartografia: '', sistema: 'REGCAN95 UTM 28N', equidistancia: 5 } });
+const nuevo = () => ({ vp: 60, vertices: [], rasante: null, tipo: { carril: 3.5, arcen: 1.5, berma: .75, cuneta: 1.5, firme: .55, tierra: .3, vehiculo: 10.1, desmonte: 1, terraplen: 1.5, bombeo: 2 }, paso: 20, cp: 1, datos: { titulo: '', centro: 'Máster ICCP - ULPGC', asignatura: '', autor: '', fecha: '', cartografia: '', sistema: 'REGCAN95 UTM 28N', equidistancia: 5 } });
 let S = nuevo(), paso = 0, T = null, P = null, A = null, C = null, errP = '', errA = '', errC = '', capas = null, fich = null, docs = [], sel = 0, modo = '', ocupado = '', listo = false;
 const guardaLocal = () => { try { localStorage.setItem(CLAVE, JSON.stringify(S)); } catch { } };
 /* el archivo del terreno se conserva en este navegador */
@@ -16,7 +16,7 @@ const bd = (m, f) => new Promise(r => { try { const q = indexedDB.open(CLAVE, 1)
 
 /* ---- motor ---- */
 const base = new URLSearchParams(location.search).get('base');
-const W = new Worker('worker.js' + (base ? '?base=' + encodeURIComponent(base) : '')), esp = new Map(); let idn = 0;
+const W = new Worker('worker.js?v=3' + (base ? '&base=' + encodeURIComponent(base) : '')), esp = new Map(); let idn = 0;
 W.onmessage = ({ data: d }) => {
   if (d.paso) return avisa(d.paso);
   if (d.fallo) return avisa(`No se ha podido arrancar el motor de cálculo: ${d.fallo}. Comprueba la conexión y recarga la página.`, true);
@@ -58,7 +58,7 @@ async function arranca() {
   if (f && s) { try { await conAviso('Recuperando el terreno…', async () => { fich = f; if (f.op) await pide('capas', {}, f).then(c => capas = c).catch(() => { }); T = await pide('terreno', f.op || {}, f); T.nombre = f.rotulo; }); encuadra(); await recalcula(); ve(S.vertices.length > 1 ? 1 : 0); return; } catch { fich = null; capas = null; } }
   await ejemplo(!s?.vertices?.length);
 }
-const mezcla = s => { const b = nuevo(); return { ...b, ...s, vp: RMIN[s.vp] ? s.vp : 60, vertices: (s.vertices || []).filter(v => isFinite(v.x) && isFinite(v.y)), tipo: { ...b.tipo, ...s.tipo }, datos: { ...b.datos, ...s.datos } }; };
+const mezcla = s => { const b = nuevo(); return { ...b, ...s, vp: RMIN[s.vp] ? s.vp : 60, vertices: (s.vertices || []).filter(v => isFinite(v.x) && isFinite(v.y)), tipo: { ...b.tipo, ...(s.tipo?.tierra == null && s.tipo ? { tierra: 0, vehiculo: 0 } : {}), ...s.tipo }, datos: { ...b.datos, ...s.datos } }; };
 async function ejemplo(limpio) {
   await conAviso('Creando el terreno de ejemplo…', async () => { const r = await pide('terreno_ejemplo', {}); T = r; if (limpio) { S.vertices = r.vertices.map(v => ({ ...v })); S.rasante = null; } });
   fich = null; capas = null; encuadra(); await recalcula(); ve(limpio ? 1 : 0);
@@ -249,9 +249,9 @@ function pAlzado() {
   <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="libre" ${S.libre ? 'checked' : ''}>Fijar yo las cotas de los extremos</label>` : ''}${A ? '<div class="b"><button class="p" data-ir="3">Pasar a tierras</button></div>' : ''}`;
 }
 function pTierras() {
-  const t = S.tipo; return `<h2>Sección y tierras</h2><div class="g">${campo('carril', 'Carril (m)', t.carril)}${campo('arcen', 'Arcén (m)', t.arcen)}${campo('berma', 'Berma (m)', t.berma)}${campo('cuneta', 'Ancho de cuneta (m)', t.cuneta)}${campo('firme', 'Espesor de firme (m)', t.firme)}${campo('bombeo', 'Bombeo (%)', t.bombeo)}${campo('desmonte', 'Talud desmonte (H por 1V)', t.desmonte)}${campo('terraplen', 'Talud terraplén (H por 1V)', t.terraplen)}${campo('paso', 'Perfiles cada (m)', S.paso)}${campo('cp', 'Coeficiente de paso', S.cp)}</div>
+  const t = S.tipo; return `<h2>Sección y tierras</h2><div class="g">${campo('carril', 'Carril (m)', t.carril)}${campo('arcen', 'Arcén (m)', t.arcen)}${campo('berma', 'Berma (m)', t.berma)}${campo('cuneta', 'Ancho de cuneta (m)', t.cuneta)}${campo('firme', 'Espesor de firme (m)', t.firme)}${campo('tierra', 'Tierra vegetal (m)', t.tierra)}${campo('vehiculo', 'Vehículo para sobreancho (m)', t.vehiculo)}${campo('bombeo', 'Bombeo (%)', t.bombeo)}${campo('desmonte', 'Talud desmonte (H por 1V)', t.desmonte)}${campo('terraplen', 'Talud terraplén (H por 1V)', t.terraplen)}${campo('paso', 'Perfiles cada (m)', S.paso)}${campo('cp', 'Coeficiente de paso', S.cp)}</div><p class="n">Firme, cuneta y tierra vegetal son valores de partida: cámbialos por los de tu proyecto. El vehículo se mide del frente al eje trasero (10,1 m, autobús rígido); con 0 no hay sobreancho.</p>
   ${errC ? `<p class="err">${esc(errC)}</p>` : ''}<div class="b"><button class="${C ? '' : 'p'}" data-cub>Calcular tierras y visibilidad</button></div>
-  ${C ? `<div class="vol"><span>Desmonte</span><b>${n(C.D, 0)} m³</b><span>Terraplén</span><b>${n(C.T, 0)} m³</b><span>${C.neto > 0 ? 'Sobran' : 'Faltan'}</span><b>${n(Math.abs(C.neto), 0)} m³</b></div><label>Perfil dibujado<input type="range" id="cual" min="0" max="${C.S.length - 1}" value="${C.i}"></label><p class="n">También puedes arrastrar sobre el diagrama de masas. No se incluyen la tierra vegetal ni el sobreancho en curva.</p><button class="p" data-ir="4">Pasar a planos</button>` : ''}`;
+  ${C ? `<div class="vol"><span>Desmonte</span><b>${n(C.D, 0)} m³</b><span>Terraplén</span><b>${n(C.T, 0)} m³</b><span>${C.neto > 0 ? 'Sobran' : 'Faltan'}</span><b>${n(Math.abs(C.neto), 0)} m³</b>${C.V ? `<span>Tierra vegetal, aparte</span><b>${n(C.V, 0)} m³</b>` : ''}</div><label>Perfil dibujado<input type="range" id="cual" min="0" max="${C.S.length - 1}" value="${C.i}"></label><p class="n">También puedes arrastrar sobre el diagrama de masas.</p><button class="p" data-ir="4">Pasar a planos</button>` : ''}`;
 }
 function pPlanos() {
   const d = S.datos; return `<h2>Planos y anejos</h2><div class="g">${texto('titulo', 'Título del proyecto', d.titulo, 'class="l"')}${texto('autor', 'Autor', d.autor, 'class="l"')}${texto('centro', 'Centro', d.centro)}${texto('asignatura', 'Asignatura', d.asignatura)}${texto('fecha', 'Fecha', d.fecha)}${texto('sistema', 'Sistema de coordenadas', d.sistema)}${texto('cartografia', 'Cartografía', d.cartografia, 'class="l"')}${campo('equidistancia', 'Curvas de nivel cada (m)', d.equidistancia)}</div>
@@ -263,7 +263,7 @@ let errD = '';
 function pintaNorma() {
   const L = [...(P?.chk || []), ...(A?.chk || []), ...(C?.chk || [])], e = $('#norma'); if (!L.length) { e.innerHTML = '<h2>Norma 3.1-IC</h2><p class="n">Aquí verás qué cumple y qué no en cuanto haya un eje.</p>'; return; }
   const m = L.filter(q => q[0] === 'INCUMPLE'), a = L.filter(q => q[0] === 'AVISO' || q[0] === 'EXCEPCIONAL'), b = L.filter(q => q[0] === 'CUMPLE'), li = q => `<li class="${q[0]}"><b>${esc(q[1])}</b>: ${esc(q[2])}</li>`, pl = (k, s, p) => `${k} ${k === 1 ? s : p}`, ab = e.querySelector('details')?.open;
-  e.innerHTML = `<h2>Norma 3.1-IC</h2><p class="rec ${m.length ? 'INCUMPLE' : ''}">${m.length ? pl(m.length, 'incumplimiento', 'incumplimientos') : 'Sin incumplimientos en lo comprobado'}${a.length ? `, ${pl(a.length, 'aviso', 'avisos')}` : ''}</p><ul>${[...m, ...a].map(li).join('')}</ul><details ${ab ? 'open' : ''}><summary>${pl(b.length, 'criterio que cumple', 'criterios que cumplen')}</summary><ul>${b.map(li).join('')}</ul></details><p class="n">No se comprueban la consistencia de velocidades, la visibilidad de adelantamiento ni las pérdidas de trazado.${C ? '' : ' La visibilidad de parada se calcula en Tierras.'}</p>`;
+  e.innerHTML = `<h2>Norma 3.1-IC</h2><p class="rec ${m.length ? 'INCUMPLE' : ''}">${m.length ? pl(m.length, 'incumplimiento', 'incumplimientos') : 'Sin incumplimientos en lo comprobado'}${a.length ? `, ${pl(a.length, 'aviso', 'avisos')}` : ''}</p><ul>${[...m, ...a].map(li).join('')}</ul><details ${ab ? 'open' : ''}><summary>${pl(b.length, 'criterio que cumple', 'criterios que cumplen')}</summary><ul>${b.map(li).join('')}</ul></details><p class="n">No se comprueban las pérdidas de trazado en perspectiva, el nivel de servicio, los carriles adicionales ni los nudos. La V85 es una estimación.${C ? '' : ' Peraltes, desagüe y visibilidad se calculan en Tierras.'}</p>`;
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return; const d = b.dataset;

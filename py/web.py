@@ -57,7 +57,14 @@ def capas(a):
 
 
 def terreno(a):
-    r = a["ruta"]; nota = ""
+    r = a["ruta"]; nota = ""; m = a.get("raster")
+    if m:                                                 # GeoTIFF ya descodificado por el navegador
+        Z = np.fromfile(r, "<f4").astype(float).reshape(m["alto"], m["ancho"]); h, k = m["dx"], m["dy"]
+        if m["sin"] is not None:
+            Z[np.isclose(Z, m["sin"], rtol=1e-6)] = np.nan
+        Z[~np.isfinite(Z) | (abs(Z) > 1e5)] = np.nan
+        t = TA.Terreno(m["x"] + h * np.arange(m["ancho"]), m["y"] - k * np.arange(m["alto"])[::-1], Z[::-1], os.path.basename(a["rotulo"]))
+        return dict(_info(t), nota=nota)
     if r.lower().endswith((".dgn", ".dxf")):
         cad = G.get("cad") or TT.leer_cad(r); lin, pun = TT.ordenar(cad, set(a["capas"]), set(a["puntos"]))
         if not lin:
@@ -96,8 +103,8 @@ def _terreno_eje(paso=10.0):
 
 
 def proponer(a):
-    s, z = _terreno_eje(); r = TA.proponer(s, z, G["eje"].vp)
-    return [dict(pk=float(p), z=round(float(v), 3), Kv=None) for p, v in zip(r.pk, r.zv)]
+    s, z = _terreno_eje(); e = G["eje"]; r = TA.proponer(s, z, e.vp, eje=e)
+    return [dict(pk=float(p), z=round(float(v), 3), Kv=k) for p, v, k in zip(r.pk, r.zv, [None, *(float(a["K"]) for a in r.ac), None])]
 
 
 def alzado(a):
@@ -121,8 +128,18 @@ def secciones(a):
         o.append(dict(pk=s["pk"], rot=tl(fpk(s["pk"])), pol=[_r(p, 3) for p in s["pol"]], o=_r(s["of"][q][::2], 2), z=_r(s["zt"][q][::2], 3), D=s["D"], T=s["T"], m=s["ad"] * cp - s["at"], zr=s["zr"],
                       zt=float(np.interp(0, s["of"], s["zt"])), pie=[[*map(float, TS.mundo(s, s["pol"][i][0]))] for i in (0, -1)]))
     vis = [["INCUMPLE", f"PK {tl(fpk(x))} a {tl(fpk(y))}, sentido {'creciente' if g > 0 else 'decreciente'}", f"visibilidad de parada: {d:.0f} m de {n:.0f} necesarios"] for x, y, g, d, n in TS.tramos_sin_visibilidad(D["vis"])]
-    sec = _chk([(x, "sección", y) for x, y in TS.comprobar_seccion(e, D["t"], 10.10)])
-    return dict(S=o, D=V["D"], T=V["T"], Dc=V["Dc"], Tc=V["Tc"], neto=V["D"] * cp - V["T"], chk=vis + sec + ([] if vis else [["CUMPLE", "todo el eje", "visibilidad de parada en los dos sentidos"]]))
+    sec = _chk([(x, "sección", y) for x, y in TS.comprobar_seccion(e, D["t"], ras=r)])
+    if not vis:
+        vis = [["CUMPLE", "eje comprobado", "visibilidad de parada a la velocidad de proyecto en los dos sentidos"]]
+    fin = TS.sin_eje(D["vis"])
+    if any(fin.values()):
+        vis.append(["AVISO", "extremos", f"visibilidad de parada sin comprobar en los últimos {fin[1]:.0f} m del sentido creciente y {fin[-1]:.0f} m del decreciente: falta eje más allá"])
+    T = TS.tramos_vis85(D["vis"])
+    if T:
+        x, y, g, d, n = max(T, key=lambda q: q[4] - q[3]); vis.append(["AVISO", "visibilidad a V85", f"insuficiente en {len(T)} tramos para la V85 estimada; el peor, PK {tl(fpk(x))} a {tl(fpk(y))} en sentido {'creciente' if g > 0 else 'decreciente'}: {d:.0f} m de {n:.0f}"])
+    ad = D["adel"]; pc = [round(100 * ad[g][1]) for g in (1, -1)]
+    vis.append(["CUMPLE" if min(pc) else "AVISO", "adelantamiento", f"se puede adelantar en el {pc[0]} % del eje en sentido creciente y en el {pc[1]} % en el decreciente (tablas 3.2 y 3.3)"])
+    return dict(S=o, D=V["D"], T=V["T"], Dc=V["Dc"], Tc=V["Tc"], V=V["V"], adel=pc, neto=V["D"] * cp - V["T"], chk=vis + sec)
 
 
 def documentos(a):
@@ -141,7 +158,7 @@ def documentos(a):
     elif parte == "anejos":
         os.makedirs(c, exist_ok=True); AN.generar(D, c)
     else:
-        TS.exportar(D["eje"], D["ras"], D["ter"], D["t"], D["S"], D["V"], c, D["cp"], D["vis"], TS.comprobar_seccion(D["eje"], D["t"], 10.10))
+        TS.exportar(D["eje"], D["ras"], D["ter"], D["t"], D["S"], D["V"], c, D["cp"], D["vis"], TS.comprobar_seccion(D["eje"], D["t"], ras=D["ras"]))
         TA.exportar(D["eje"], D["ter"], D["ras"], c); TP.exportar(D["eje"], c)
         for f in ("vista.png", "vista_secciones.png", "longitudinal.dxf", "secciones.dxf", "planta.dxf"):
             os.path.exists(f"{c}/{f}") and os.remove(f"{c}/{f}")

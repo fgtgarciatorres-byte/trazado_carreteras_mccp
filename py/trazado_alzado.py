@@ -19,11 +19,29 @@ SALIDA: longitudinal.dxf, curvas_nivel.dxf, rasante.csv, perfil.csv, comprobacio
 """
 import argparse, csv, math, os, sys
 import numpy as np
-from trazado_planta import Eje, ErrorTrazado, fpk, leer, peralte
+from trazado_planta import Eje, ErrorTrazado, fpk, leer, peralte, r_bombeo
 
 # Vp: (inclinacion maxima %, excepcional %, Kv convexo, Kv concavo) por visibilidad de parada: tablas 5.2 y 5.3
 ALZADO = {40: (7, 10, 250, 760), 50: (7, 10, 450, 1160), 60: (6, 8, 800, 1650), 70: (6, 8, 1400, 2300),
           80: (5, 7, 2300, 3000), 90: (5, 7, 3500, 3800), 100: (4, 5, 5200, 4800)}
+
+
+FL = {40: .432, 50: .411, 60: .390, 70: .369, 80: .348, 90: .334, 100: .320, 110: .306, 120: .291}      # tabla 3.1
+
+
+def parada(v, i=0.0):
+    """Distancia de parada (m) a v km/h con inclinacion i en tanto por uno, + en subida (3.2.1)."""
+    return v * 2 / 3.6 + v * v / (254 * (np.interp(v, list(FL), list(FL.values())) + i))
+
+
+def kv_minimo(vp, i1, i2):
+    """Kv minimo por visibilidad de parada. La tabla 5.3 vale en horizontal; si las dos rasantes tienen el mismo
+    signo se corrige con la distancia de parada bajando la inclinacion media (5.3.2.1 y 5.3.3)."""
+    _, _, kx, kc = ALZADO[vp]; con = i2 > i1; k = kc if con else kx
+    if i1 * i2 <= 0:
+        return float(k)
+    f = (lambda D: D * D / (.5 + 2 * D * math.tan(math.radians(1)))) if con else (lambda D: D * D)
+    return k * f(parada(vp, -abs(i1 + i2) / 2)) / f(parada(vp))
 
 
 # ------------------------------------------------------------------ Terreno
@@ -123,7 +141,7 @@ class Rasante:
         self.ac = []
         for n in range(1, len(vertices) - 1):
             th = self.i[n] - self.i[n - 1]                # + concavo, - convexo
-            kmin = kc if th > 0 else kx
+            kmin = kv_minimo(vp, self.i[n - 1], self.i[n])
             K = vertices[n][2]
             if K is None:
                 K = max(kmin, vp / abs(th)) if abs(th) > 1e-6 else 0
@@ -163,7 +181,7 @@ class Rasante:
             if a["L"] == 0:
                 add(si(abs(a["th"]) < 1e-6), w, "cambio de inclinacion sin acuerdo")
                 continue
-            add(si(a["K"] >= a["kmin"] - 1e-6), w, f"Kv {a['K']:.0f} m, minimo {a['kmin']} m por visibilidad de parada")
+            add(si(a["K"] >= a["kmin"] - 1e-6), w, f"Kv {a['K']:.0f} m, minimo {a['kmin']:.0f} m por visibilidad de parada" + (" con esa pendiente" if a["kmin"] > ALZADO[vp][3 if a["th"] > 0 else 2] + .5 else ""))
             add(si(a["L"] >= vp - 1e-6), w, f"longitud {a['L']:.1f} m, minimo {vp} m")
             if a["K"] > 5000:
                 add("AVISO", w, "Kv mayor de 5000 m: confirmar el drenaje")
@@ -179,7 +197,7 @@ class Rasante:
     def _coordinar(self, eje, a, w, add):
         ini, fin = a["pk"] - a["L"] / 2, a["pk"] + a["L"] / 2
         for e in eje.elementos:
-            if e.tipo != "circular" or fin <= e.pk or ini >= e.pk + e.L:
+            if e.tipo != "circular" or 1 / abs(e.k0) >= r_bombeo(self.vp) or fin <= e.pk or ini >= e.pk + e.L:
                 continue
             R = 1 / abs(e.k0); p = peralte(R, self.vp)
             def en_clotoide(s):
@@ -192,8 +210,9 @@ class Rasante:
                     f"Kv/R = {a['K']/R:.1f} con la curva V{e.vertice}; debe ser 6 o mas, o Kv = {100*R/p:.0f} m")
 
 
-def proponer(s, zt, vp, z0=None, z1=None):
-    """Rasante que minimiza la cota roja media, con extremos fijos (por defecto en el terreno)."""
+def proponer(s, zt, vp, z0=None, z1=None, eje=None):
+    """Rasante que minimiza la cota roja media, con extremos fijos (por defecto en el terreno).
+    Con eje, busca ademas que los acuerdos se coordinen con las curvas en planta (capitulo 6)."""
     from scipy.optimize import linprog
     from scipy.sparse import bmat, csr_matrix, identity
     imax, _, kx, kc = ALZADO[vp]
@@ -204,10 +223,10 @@ def proponer(s, zt, vp, z0=None, z1=None):
         raise ErrorTrazado(f"entre extremos hay un {abs(z1-z0)/LT*100:.1f} % de media y el maximo es "
                            f"{imax*100:.0f} %; alargue el eje o cambie sus extremos")
     dmin, N = vp / 3.6 * 10, len(s)
-    memo = {}
+    memo = {}; holgura = [1.0]
 
     def lp(pk, signos=None):
-        cl = (tuple(pk), signos)
+        cl = (tuple(pk), signos, holgura[0])
         if cl in memo:
             return memo[cl]
         p = np.array([0, *pk, LT], float); m = len(p); d = np.diff(p)
@@ -224,7 +243,7 @@ def proponer(s, zt, vp, z0=None, z1=None):
         filas = [[cs(B), None, -I], [cs(-B), None, -I], [None, cs(S), cs((m-1, N))]]
         rhs = [zt, -zt, d]
         if q:
-            filas += [[cs(T * (kc + 50)), cs(-H), None], [cs(-T * (kx + 50)), cs(-H), None]]; rhs += [np.zeros(q)] * 2
+            filas += [[cs(T * (kc * holgura[0] + 50)), cs(-H), None], [cs(-T * (kx * holgura[0] + 50)), cs(-H), None]]; rhs += [np.zeros(q)] * 2
         if signos:
             filas.append([cs(-np.diag(signos) @ G), cs((m-1, m)), None]); rhs.append(-np.full(m - 1, .005))
         filas.append([cs(G), cs((m-1, m)), None]); rhs.append(np.full(m - 1, imax))
@@ -255,18 +274,76 @@ def proponer(s, zt, vp, z0=None, z1=None):
                         q, f, mov = r, lp(r)[0], True
         pk = q
         prop.append((f + PEN * len(q), q))
-    pk = min(prop, key=lambda t: t[0])[1]
-    z = lp(pk)[1]
-    if z is None:
+    tope = max(kv_minimo(vp, i, i + d) / k for i, d, k in ((-imax, 1e-6, kc), (-imax, -1e-6, kx)))
+    circ = [(e.pk, e.pk + e.L, *(sum(q.L for q in eje.elementos if q.tipo == "clotoide" and q.vertice == e.vertice and (q.pk < e.pk) == ant) for ant in (True, False)))
+            for e in eje.elementos if e.tipo == "circular" and 1 / abs(e.k0) < r_bombeo(vp)] if eje is not None else []
+
+    def montar(pk):
+        """Rasante con esos vertices, o None. Evita tramos casi horizontales y ajusta Kv a las curvas."""
+        for holgura[0] in (1.0, tope):
+            z = lp(pk)[1]
+            if z is None:
+                continue
+            p = np.array([0, *pk, LT]); g = np.diff(z) / np.diff(p)
+            if (abs(g) < .005 - 1e-9).any() and len(g) < 9:
+                import itertools
+                op = [(1, -1) if abs(a) < .005 else (int(np.sign(a)),) for a in g]
+                r = min((lp(pk, sg) for sg in itertools.product(*op)), key=lambda r: r[0])
+                z = r[1] if r[1] is not None else z
+            try:
+                R = Rasante([(a, b, None) for a, b in zip(p, z)], vp)
+            except ErrorTrazado:
+                continue
+            for a in R.ac:                                # acuerdo que abarca la curva y acaba en sus clotoides
+                for u, v, l1, l2 in circ:
+                    if min(l1, l2) <= 0 or a["pk"] + a["L"] / 2 <= u or a["pk"] - a["L"] / 2 >= v:
+                        continue
+                    lo, hi = 2 * max(a["pk"] - u, v - a["pk"]), 2 * min(a["pk"] - u + l1, v - a["pk"] + l2)
+                    if lo + 4 < hi and abs(a["th"]) > 1e-6:
+                        K = math.ceil(max(a["K"], (lo + .25 * (hi - lo)) / abs(a["th"])) / 50) * 50
+                        if K * abs(a["th"]) < hi:
+                            V = [(x, y, k) for x, y, k in zip(R.pk, R.zv, [None] + [q["K"] for q in R.ac] + [None])]; V[a["n"]] = (*V[a["n"]][:2], K)
+                            try:
+                                R = Rasante(V, vp)
+                            except ErrorTrazado:
+                                pass
+                    break
+            return R
+        return None
+
+    hechas = {}
+
+    def nota(pk):
+        cl = tuple(round(p, 1) for p in pk)
+        if cl not in hechas:
+            R = montar(list(pk))
+            if R is None:
+                hechas[cl] = (math.inf, None)
+            else:
+                av = 0 if eje is None else sum(c[0] != "CUMPLE" and ("coincide" in c[2] or "Kv/R" in c[2]) for c in R.comprobar(eje))
+                hechas[cl] = (float(np.abs(R.z(s) - zt).mean()) + PEN * len(pk) + .6 * av, R)
+        return hechas[cl]
+
+    ini = sorted((q for q in prop if math.isfinite(q[0])), key=lambda t: t[0])[:4]
+    if not ini:
         raise ErrorTrazado("no hay rasante que cumpla la norma con esos extremos")
-    p = np.array([0, *pk, LT]); g = np.diff(z) / np.diff(p)
-    if (abs(g) < .005 - 1e-9).any():                      # evitar tramos casi horizontales (drenaje)
-        import itertools
-        op = [(1, -1) if abs(a) < .005 else (int(np.sign(a)),) for a in g]
-        r = min((lp(pk, sg) for sg in itertools.product(*op)), key=lambda r: r[0])
-        if r[1] is not None:
-            z = r[1]
-    return Rasante([(a, b, None) for a, b in zip(p, z)], vp)
+    mejor = min((list(q[1]) for q in ini), key=lambda p: nota(p)[0])
+    if circ:
+        sep = lambda q: all(b - a >= dmin for a, b in zip([0, *q], [*q, LT]))
+        for q in sorted((list(q[1]) for q in ini), key=lambda p: nota(p)[0])[:2]:
+            mov = True
+            while mov and len(hechas) < 260:
+                mov = False
+                for k in range(len(q)):
+                    for x in [q[k] + d for d in (-100, -40, -15, 15, 40, 100)] + [(u + v) / 2 for u, v, *_ in circ if abs((u + v) / 2 - q[k]) < 350]:
+                        r = q[:k] + [round(float(x), 1)] + q[k+1:]
+                        if sep(r) and nota(r)[0] < nota(q)[0] - 1e-6:
+                            q, mov = r, True
+            if nota(q)[0] < nota(mejor)[0]:
+                mejor = q
+    if nota(mejor)[1] is None:
+        raise ErrorTrazado("no hay rasante que cumpla la norma con esos extremos")
+    return nota(mejor)[1]
 
 
 # ------------------------------------------------------------------ Salidas
@@ -392,7 +469,7 @@ def main():
         else:
             s = np.linspace(0, eje.longitud, max(40, int(eje.longitud / 10)))
             q = np.array([eje.en(t)[:2] for t in s])
-            ras = proponer(s, ter.z(q[:, 0], q[:, 1]), a.vp, a.z_inicio, a.z_fin)
+            ras = proponer(s, ter.z(q[:, 0], q[:, 1]), a.vp, a.z_inicio, a.z_fin, eje)
         res, h = exportar(eje, ter, ras, a.salida, a.paso)
         if not a.mdt:
             guardar_asc(ter, os.path.join(a.salida, "terreno_prueba.asc"))

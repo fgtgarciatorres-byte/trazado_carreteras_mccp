@@ -3,7 +3,21 @@ const V = '0.28.3', MOD = ['trazado_planta', 'trazado_alzado', 'trazado_seccione
 const LOCAL = new URL(location).searchParams.get('base'), BASE = LOCAL ? new URL(LOCAL, location.origin).href : `https://cdn.jsdelivr.net/pyodide/v${V}/full/`;
 if (new URL(BASE).origin !== location.origin && !BASE.startsWith('https://cdn.jsdelivr.net/')) throw Error('origen no permitido');
 importScripts(BASE + 'pyodide.js');
-let py, doc = false, tif = false;
+const VER = new URL(location).searchParams.get('v') || '0'; // cambia con cada versión para no usar copias guardadas
+let py, doc = false;
+importScripts('lib/geotiff-2.1.3.js');
+/* El GeoTIFF se descodifica aquí: rasterio no funciona en el navegador con archivos que llevan sistema de coordenadas. */
+async function leerTif(datos) {
+  const im = await (await GeoTIFF.fromArrayBuffer(datos)).getImage(), k = im.getGeoKeys() || {}, f = im.fileDirectory;
+  if (k.GTModelTypeGeoKey === 2) throw Error('el modelo está en grados; pásalo a UTM (EPSG:4083 en Canarias)');
+  const o = f.ModelTransformation, e = f.ModelPixelScale, c = f.ModelTiepoint;
+  if (o && (o[1] || o[4])) throw Error('el modelo está girado; remuestréalo en QGIS');
+  if (!o && !(e && c)) throw Error('el GeoTIFF no lleva coordenadas');
+  const dx = o ? o[0] : e[0], dy = o ? -o[5] : e[1], m = k.GTRasterTypeGeoKey === 2 ? 0 : .5, x = o ? o[3] : c[3] - c[0] * dx, y = o ? o[7] : c[4] + c[1] * dy;
+  if (im.getWidth() * im.getHeight() > 6e7) throw Error('el modelo es demasiado grande; recorta la zona del trazado en QGIS');
+  const z = Float32Array.from((await im.readRasters({ samples: [0] }))[0]), s = im.getGDALNoData();
+  return [new Uint8Array(z.buffer), { ancho: im.getWidth(), alto: im.getHeight(), dx, dy, x: x + m * dx, y: y - m * dy, sin: Number.isFinite(s) ? s : null }];
+}
 const paso = t => postMessage({ paso: t });
 const traer = async (u, d) => { const r = await fetch(u); if (!r.ok) throw Error(`no se pudo descargar ${u}`); py.FS.writeFile(d, new Uint8Array(await r.arrayBuffer())); };
 const listo = (async () => {
@@ -13,7 +27,7 @@ const listo = (async () => {
   await py.loadPackage(['numpy', 'scipy', 'contourpy']);
   paso('Preparando los módulos de trazado…');
   py.FS.mkdirTree('/home/pyodide/fuentes');
-  await Promise.all([...MOD.map(m => traer(`py/${m}.py`, `/home/pyodide/${m}.py`)), traer('ejemplo/ejemplo_vertices.csv', '/home/pyodide/ejemplo_vertices.csv')]);
+  await Promise.all([...MOD.map(m => traer(`py/${m}.py?v=${VER}`, `/home/pyodide/${m}.py`)), traer('ejemplo/ejemplo_vertices.csv', '/home/pyodide/ejemplo_vertices.csv')]);
   await py.runPythonAsync('import os\nos.environ["MPLBACKEND"] = "Agg"\nimport web');
   postMessage({ listo: true });
 })().catch(e => postMessage({ fallo: String(e.message || e) }));
@@ -30,9 +44,12 @@ let cola = listo;
 onmessage = ({ data: { id, fn, arg, archivo } }) => {
   cola = cola.then(async () => {
     try {
-      if (archivo) { arg.ruta = '/tmp/' + archivo.nombre; py.FS.writeFile(arg.ruta, new Uint8Array(archivo.datos)); }
+      if (archivo) {
+        arg.ruta = '/tmp/' + archivo.nombre; let d = new Uint8Array(archivo.datos);
+        if (/\.tiff?$/i.test(archivo.nombre)) { try { [d, arg.raster] = await leerTif(archivo.datos); arg.rotulo = archivo.rotulo; } catch (e) { return postMessage({ id, error: 'No se ha podido leer el GeoTIFF: ' + (e.message || e) }); } }
+        py.FS.writeFile(arg.ruta, d);
+      }
       if (/\.dxf$/i.test(arg?.ruta || '')) await conDxf();
-      if (/\.tiff?$/i.test(arg?.ruta || '') && !tif) { paso('Cargando el lector de GeoTIFF…'); await py.loadPackage('rasterio'); tif = true; }
       if (fn === 'documentos') { await conDoc(); paso('Generando los documentos…'); }
       py.globals.set('_a', JSON.stringify(arg ?? null));
       const r = JSON.parse(py.runPython(`web.llamar("${fn}", _a)`));

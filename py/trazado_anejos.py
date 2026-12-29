@@ -126,7 +126,7 @@ def comprobaciones(doc, tit, C):
 
 def anejo_trazado(D, ruta):
     eje, ras, t, vp, S = (D[k] for k in ("eje", "ras", "t", "vp", "S")); im, ie, kx, kc = ALZADO[vp]; d = Doc(D, "Anejo de trazado"); g = TP.grupo(vp)
-    ca, cr = eje.comprobar(), ras.comprobar(eje); cs = [(a, "sección", b) for a, b in TS.comprobar_seccion(eje, t, 10.10)]; T = TS.tramos_sin_visibilidad(D["vis"])
+    ca, cr = eje.comprobar(), ras.comprobar(eje); cs = [(a, "sección", b) for a, b in TS.comprobar_seccion(eje, t, ras=ras)]; T = TS.tramos_sin_visibilidad(D["vis"])
     pend = [q for q in ca + cr + cs if q[0] != "CUMPLE"]; inc = [q for q in pend if q[0] == "INCUMPLE"]
     d.h("Objeto")
     d.p(f"Este anejo define y justifica el trazado en planta, el alzado y la sección transversal de una carretera convencional C-{vp} de {num(eje.longitud, 0)} m. [Completar: necesidad de la actuación, puntos que une y condicionantes de partida.]")
@@ -151,9 +151,16 @@ def anejo_trazado(D, ruta):
         d.h("Curvas de acuerdo", 2); d.p("La longitud mínima de cada clotoide es la mayor de las que resultan de los criterios del epígrafe 4.4.3, con la velocidad específica igual a la de proyecto. La máxima es 1,5 veces la mínima.")
         d.tabla("Longitud de las clotoides (m)", ["Vértice", "R (m)", "Aceleración centrífuga", "Peralte", "Giro 1/18 rad", "Retranqueo 0,50 m", "Mínima", "Adoptada", "Máxima"],
                 [(f"V{c['i']}", num(c["R"], 0), *(num(v, 1) for v in c["minimas"].values()), num(c["Lmin"], 1), " / ".join(sorted({num(c["L1"], 1), num(c["L2"], 1)})), num(1.5*c["Lmin"], 1)) for c in eje.curvas], [1.4, 1.4, 2.3, 1.6, 1.8, 2.1, 1.7, 2, 1.7], 8.5)
+    if eje.curvas:
+        d.h("Consistencia del trazado", 2); C, m = eje.ccr()
+        d.p(f"La consistencia (4.6) se estudia de dos formas. La primera compara la tasa de cambio de curvatura de cada curva con la media ponderada del tramo, {num(m, 0)} gon/km: es buena hasta 180 gon/km de diferencia y aceptable hasta 360.")
+        d.tabla("Tasa de cambio de curvatura", ["Vértice", "Longitud (m)", "CCR (gon/km)", "Diferencia con la media", "Consistencia"], [(f"V{i}", num(l, 1), num(v, 0), num(abs(v - m), 0), "Buena" if abs(v - m) <= 180 else "Aceptable" if abs(v - m) <= 360 else "No aceptable") for i, v, l in C])
+        if vp < 100:
+            d.p("La segunda usa la velocidad de operación V85, estimada con el modelo de Pérez-Zuriaga para carreteras convencionales españolas (revista Rutas, núm. 154, 2013), con velocidad deseada de 110 km/h y radios de 70 a 950 m. Es una estimación: no tiene en cuenta la pendiente ni la sección. [Completar: justificación del modelo adoptado.]")
+            d.tabla("Velocidad de operación estimada (km/h)", ["Elemento", "PK inicial", "PK final", "Sentido creciente", "Sentido decreciente", "Máxima menos Vp"], [(q[0].capitalize(), pk(q[1]), pk(q[2]), num(q[3], 0), num(q[4], 0), num(max(q[3], q[4]) - vp, 0).replace("-", "−")) for q in eje.consistencia()])
     d.h("Comprobación de la planta", 2); comprobaciones(d, "Comprobación del trazado en planta", ca)
     d.h("Trazado en alzado"); h = D["zr"] - D["zt"]
-    d.p(f"La rasante tiene {len(ras.i)} tramos de inclinación uniforme y {len(ras.ac)} acuerdos parabólicos. La inclinación máxima es del {num(max(abs(ras.i))*100)} %. En el eje, la mayor altura de desmonte es de {num(max(0, -h.min()), 1)} m y la de terraplén, de {num(max(0, h.max()), 1)} m.")
+    d.p(f"La rasante tiene {len(ras.i)} tramos de inclinación uniforme y {len(ras.ac)} acuerdo{'s' if len(ras.ac) != 1 else ''} parabólico{'s' if len(ras.ac) != 1 else ''}. La inclinación máxima es del {num(max(abs(ras.i))*100)} %. En el eje, la mayor altura de desmonte es de {num(max(0, -h.min()), 1)} m y la de terraplén, de {num(max(0, h.max()), 1)} m.")
     d.fig(fig_perfil(D), "Perfil longitudinal, con la escala vertical exagerada")
     d.tabla("Tramos de la rasante", ["PK inicial", "PK final", "Longitud (m)", "Cota inicial (m)", "Cota final (m)", "Inclinación (%)"], [(pk(ras.pk[i]), pk(ras.pk[i+1]), num(ras.pk[i+1]-ras.pk[i], 1), num(ras.zv[i]), num(ras.zv[i+1]), num(v*100).replace("-", "−")) for i, v in enumerate(ras.i)])
     if ras.ac:
@@ -161,23 +168,32 @@ def anejo_trazado(D, ruta):
                 pk(a["pk"]-a["L"]/2), pk(a["pk"]+a["L"]/2)) for a in ras.ac], [2, 1.9, 1.6, 2, 2.1, 1.8, 2.3, 2.3], 8.5)
     d.h("Comprobación del alzado y coordinación con la planta", 2); comprobaciones(d, "Comprobación del alzado y de la coordinación planta-alzado", cr)
     d.h("Sección transversal y peraltes")
-    d.p(f"La plataforma mide {num(2*(t.carril + t.arcen))} m: dos carriles de {num(t.carril)} m y dos arcenes de {num(t.arcen)} m, con bermas de {num(t.berma)} m. El bombeo en recta es del {num(t.bombeo, 0)} %. Los taludes son {num(t.desmonte, 1)}H:1V en desmonte y {num(t.terraplen, 1)}H:1V en terraplén. [Completar: sección de firme y drenaje longitudinal.]")
-    d.p(f"El peralte gira alrededor del eje de la calzada. El bombeo del lado exterior se desvanece en {num(t.bombeo*t.carril/TP.gradiente(vp), 1)} m de recta, antes de la clotoide; dentro de ella se alcanza primero el {num(t.bombeo, 0)} % en esa misma longitud y después el peralte completo (4.7.2).")
+    d.p(f"La plataforma mide {num(2*(t.carril + t.arcen))} m: dos carriles de {num(t.carril)} m y dos arcenes de {num(t.arcen)} m, con bermas de {num(t.berma)} m." + (" En las curvas de radio menor de 250 m cada carril se amplía con el sobreancho del epígrafe 7.3.5, repartido a lo largo de la clotoide." if t.vehiculo and any(c["R"] < 250 for c in eje.curvas) else "") + f" El bombeo en recta es del {num(t.bombeo, 0)} %. Los taludes son {num(t.desmonte, 1)}H:1V en desmonte y {num(t.terraplen, 1)}H:1V en terraplén. [Completar: sección de firme y drenaje longitudinal.]")
+    d.p(f"El peralte gira alrededor del eje de la calzada. El bombeo del lado exterior se desvanece en la recta, antes de la clotoide, y dentro de ella se alcanza primero el {num(t.bombeo, 0)} % y después el peralte completo (4.7.2). Entre curvas unidas por una recta de longitud limitada no se recupera el bombeo: si giran al mismo lado se mantiene el {num(t.bombeo, 0)} % y, si giran a lados distintos, la calzada pasa por la horizontal en el punto medio (figuras 4.9 y 4.10).")
     x = np.unique(np.r_[np.arange(0, eje.longitud, 2.), eje.longitud]); q = np.array([TS.pendientes(eje, u, t.bombeo) for u in x]); f, a = ejes(3.6, 2)
     a[0].plot(x, [-eje.en(u)[3]*1000 for u in x], color="#1f5f99"); a[0].set_ylabel("Curvatura (1/km)\n+ a derechas"); a[1].plot(x, q[:, 0], color="#c0261f", label="Lado izquierdo"); a[1].plot(x, q[:, 1], color="#1f5f99", label="Lado derecho"); a[1].set(ylabel="Pendiente (%)\n+ sube hacia fuera", xlabel="PK (m)", xlim=(0, x[-1])); a[1].legend(fontsize=8, ncols=2)
     d.fig(f, "Diagramas de curvatura y de peraltes")
     if eje.curvas:
-        d.tabla("Peralte de las curvas circulares", ["Vértice", "Radio (m)", "Sentido", "Peralte (%)", "PK inicial", "PK final"], [(f"V{c['i']}", num(c["R"], 0), "Izquierda" if c["sg"] > 0 else "Derecha", num(c["p"]), pk(e.pk), pk(e.pk+e.L)) for c in eje.curvas for e in eje.elementos if e.vertice == c["i"] and e.tipo == "circular"])
+        d.tabla("Peralte de las curvas circulares", ["Vértice", "Radio (m)", "Sentido", "Peralte (%)", "PK inicial", "PK final"], [(f"V{c['i']}", num(c["R"], 0), "Izquierda" if c["sg"] > 0 else "Derecha", num(c["p"]) if c["p"] else "Bombeo", pk(e.pk), pk(e.pk+e.L)) for c in eje.curvas for e in eje.elementos if e.vertice == c["i"] and e.tipo == "circular"])
     comprobaciones(d, "Comprobación de la sección transversal", cs)
     d.h("Visibilidad de parada")
     d.p("Se ha simulado en los dos carriles cada 10 m, con el ojo del conductor a 1,10 m de altura y 1,50 m del borde izquierdo del carril, y un obstáculo de 0,50 m en el borde izquierdo, el centro y el borde derecho del carril. Las visuales se contrastan con la plataforma, los taludes y el terreno. No se consideran vegetación, barreras ni edificios.")
     dp = [v[2] for v in D["vis"]]; d.p(f"La distancia de parada necesaria varía entre {num(min(dp), 1)} y {num(max(dp), 1)} m, según la inclinación de la rasante.")
     if T: d.tabla("Tramos sin visibilidad de parada", ["PK inicial", "PK final", "Sentido", "Disponible (m)", "Necesaria (m)"], [(pk(a), pk(b), "PK creciente" if s > 0 else "PK decreciente", num(v, 0), num(n, 0)) for a, b, s, v, n in T])
-    else: d.p("Hay visibilidad de parada en todo el trazado, en los dos sentidos. Cerca de los extremos solo se comprueba hasta donde llega el eje.")
+    else: d.p("Hay visibilidad de parada a la velocidad de proyecto en todos los puntos comprobados, en los dos sentidos.")
+    fin = TS.sin_eje(D["vis"])
+    if any(fin.values()): d.p(f"Quedan sin comprobar los últimos {num(fin[1], 0)} m del sentido creciente y los últimos {num(fin[-1], 0)} m del decreciente, porque falta eje más allá. [Completar: visibilidad en los extremos con el trazado contiguo.]")
+    T8 = TS.tramos_vis85(D["vis"])
+    if T8:
+        d.p("Con la velocidad V85 estimada (3.2.9) la visibilidad no basta en los tramos siguientes. Conviene estudiar un despeje, otra rasante o la señalización.")
+        d.tabla("Tramos sin visibilidad de parada a la V85 estimada", ["PK inicial", "PK final", "Sentido", "Disponible (m)", "Necesaria (m)"], [(pk(a), pk(b), "PK creciente" if s > 0 else "PK decreciente", num(v, 0), num(n, 0)) for a, b, s, v, n in T8])
+    d.h("Visibilidad de adelantamiento"); a32, a33 = TS.ADELANTAR[vp]; ad = D["adel"]
+    d.p(f"Se ha simulado con el ojo y el vehículo contrario a 1,10 m de altura, a 1,50 m del eje. La prohibición de adelantar empieza donde la visibilidad baja de {a32} m y termina donde supera {a33} m (tablas 3.2 y 3.3). Se descartan los tramos de menos de {a33} m. Se puede adelantar en el {num(100*ad[1][1], 0)} % de la longitud en sentido creciente y en el {num(100*ad[-1][1], 0)} % en el decreciente.")
+    if ad[1][0] or ad[-1][0]: d.tabla("Tramos en los que se puede adelantar", ["Sentido", "PK inicial", "PK final", "Longitud (m)"], [("PK creciente" if g > 0 else "PK decreciente", pk(a), pk(b), num(b - a, 0)) for g in (1, -1) for a, b in ad[g][0]])
     d.h("Incidencias pendientes")
     d.p((f"Hay {len(inc) + len(T)} incumplimientos que obligan a revisar el trazado. " if inc or T else "No hay incumplimientos en los criterios comprobados. ") + (f"Quedan {len(pend) - len(inc)} avisos o valores excepcionales, que conviene corregir o justificar:" if len(pend) > len(inc) else ""))
     if pend: d.li([f"{tl(b)}: {tl(c)}." for a, b, c in pend]); d.p("[Completar: corrección o justificación de cada punto.]")
-    d.p("No se han comprobado la consistencia del trazado (4.6), la visibilidad de adelantamiento (3.2.4) ni las pérdidas de trazado mediante simulación en perspectiva (capítulo 6).")
+    d.p("No se han comprobado las pérdidas de trazado mediante simulación en perspectiva (capítulo 6), el nivel de servicio, los carriles adicionales en rampa ni los nudos.")
     d.d.add_page_break(); d.h("Puntos del eje"); z = []
     for s in S:
         zt = float(np.interp(0, s["of"], s["zt"])); z.append((pk(s["pk"]), num(s["x"], 3).replace(".", ""), num(s["y"], 3).replace(".", ""), num(TP.azimut_gon(s["th"]), 4), num(-1/s["k"], 0) if abs(s["k"]) > 1e-9 else "∞", num(zt), num(s["zr"]), num(s["iz"]).replace("-", "−"), num(s["de"]).replace("-", "−")))
@@ -195,9 +211,10 @@ def anejo_tierras(D, ruta):
           f"Taludes: {num(t.desmonte, 1)}H:1V en desmonte y {num(t.terraplen, 1)}H:1V en terraplén. [Completar: justificación con el estudio geotécnico.]",
           f"Coeficiente de paso de desmonte a terraplén: {num(cp)}. [Completar: valor según el material; 1,00 es solo una hipótesis de partida.]",
           (f"La explanada está {num(t.firme)} m por debajo de la rasante, por el espesor del firme." if t.firme else "El firme no está definido, así que la medición llega hasta la rasante. [Completar: espesor de firme.]"),
-          "No se incluyen la tierra vegetal, los saneos, las cunetas sin definir ni el sobreancho en curva."])
+          (f"Se retiran {num(t.tierra)} m de tierra vegetal en toda la superficie ocupada. Se mide aparte, se descuenta del desmonte y se repone bajo el terraplén. [Completar: espesor según el estudio geotécnico.]" if t.tierra else "La tierra vegetal no está definida y no se descuenta. [Completar: espesor de tierra vegetal.]"),
+          "El sobreancho en curva " + ("está incluido." if t.vehiculo else "no está incluido.") + " No se incluyen saneos ni bermas intermedias."])
     d.h("Resultados")
-    d.tabla("Resumen de volúmenes", ["Concepto", "Semisuma de áreas (m³)", "Corregido por curvatura (m³)"], [("Desmonte", num(V["D"], 0), num(V["Dc"], 0)), ("Terraplén", num(V["T"], 0), num(V["Tc"], 0))], [5, 5.5, 5.5])
+    d.tabla("Resumen de volúmenes", ["Concepto", "Semisuma de áreas (m³)", "Corregido por curvatura (m³)"], [("Desmonte", num(V["D"], 0), num(V["Dc"], 0)), ("Terraplén", num(V["T"], 0), num(V["Tc"], 0)), *([("Tierra vegetal, aparte", num(V["V"], 0), "—")] if t.tierra else [])], [5, 5.5, 5.5])
     d.p(f"Con el coeficiente de paso adoptado {'sobran' if neto > 0 else 'faltan'} {num(abs(neto), 0)} m³" + (", que irían a vertedero o a otros usos de la obra." if neto > 0 else " de material para terraplén, que habría que traer de préstamos.") + " [Completar: procedencia o destino, aprovechamiento del material y distancia de transporte.]")
     d.p(f"El mayor talud de desmonte mide {num(hd[0], 1)} m de altura (PK {pk(hd[1])}) y el mayor de terraplén, {num(ht[0], 1)} m (PK {pk(ht[1])}). La explanación ocupa {num(oc, 0)} m² en planta.")
     x = [s["pk"] for s in S]; f, a = ejes(4.8, 2)

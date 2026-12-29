@@ -122,7 +122,8 @@ def planta(D):
                     P.texto(ms, num(z, 0 if z == int(z) else 1), u[i], 2, TA.MIDDLE_CENTER, a if -90 < a <= 90 else a - 180, "COTAS_CURVAS")
     ms.add_lwpolyline([(v["x"], v["y"]) for v in eje.v], dxfattribs={"layer": "VERTICES"})
     fino = np.unique(np.r_[np.arange(0, eje.longitud, 1.), eje.longitud])
-    linea = lambda o, capa: ms.add_lwpolyline([eje.en(s, o)[:2] for s in fino], dxfattribs={"layer": capa})
+    so = {s: TS.sobreancho(eje, s, t.vehiculo) for s in fino}
+    linea = lambda o, capa: ms.add_lwpolyline([eje.en(s, o + float(np.sign(o)) * so[s])[:2] for s in fino], dxfattribs={"layer": capa})
     linea(0, "EJE"); b = t.carril + t.arcen
     for o in (-b, -t.carril, t.carril, b):
         linea(o, "PLATAFORMA")
@@ -291,7 +292,7 @@ def seccion_tipo(D):
         cota(P, -b, b, yc + .32, "")
         P.texto(ms, f"Plataforma {num(2*b)} m", (-1.2, yc + .45), .12, TA.MIDDLE_CENTER, capa="COTAS"); P.texto(ms, tit, (0, y0 + 2.2), .18, TA.MIDDLE_CENTER, capa="TEXTOS")
     l = P.hoja("4 Sección tipo", 4, "Secciones tipo", "1:50"); P.ventana(l, X0, YC, VW, VH, (0, -2.6 if len(casos) > 1 else 0), .05)
-    P.texto(l, "Cotas en metros." + ("" if t.firme else " Firme sin definir: la explanada coincide con la rasante.") + ("" if t.cuneta else " Cuneta sin definir."), (X0 + 4, YC + 4), 2.2)
+    P.texto(l, "Cotas en metros." + ("" if t.firme else " Firme sin definir: la explanada coincide con la rasante.") + ("" if t.cuneta else " Cuneta sin definir.") + (f" Explanada {num(t.firme)} m por debajo de la rasante, por el espesor del firme." if t.firme else "") + (" En curvas de radio menor de 250 m, cada carril se amplía con el sobreancho del epígrafe 7.3.5." if t.vehiculo and k and k < 250 else ""), (X0 + 4, YC + 4), 2.2)
     return P
 
 
@@ -316,6 +317,8 @@ def transversales(D):
             for k, (tx, hh) in enumerate(((f"PK {fpk(s['pk'])[:-4] if s['pk'] == round(s['pk']) else fpk(s['pk']).replace('.', ',')}", .55), (f"Terreno {num(float(np.interp(0, s['of'], s['zt'])))}   Rasante {num(s['zr'])}", .42), (f"Desmonte {num(s['D'])} m²   Terraplén {num(s['T'])} m²", .42))):
                 P.texto(ms, tx, (X(0), Y(z0) - 1.1 - .85 * k), hh, TA.MIDDLE_CENTER, capa="TEXTOS")
         l = P.hoja(f"5.{i+1} Transversales", 5, "Perfiles transversales", "1:200"); P.ventana(l, X0, YC, VW, VH, (ox + w / 2, -h / 2), E)
+        if D["t"].tierra:
+            P.texto(l, "Áreas sin tierra vegetal, que se mide aparte.", (X0 + 4, YC + 3), 2)
     return P
 
 
