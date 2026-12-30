@@ -4,11 +4,11 @@ const n = (v, d = 2) => Number(v).toLocaleString('es-ES', { minimumFractionDigit
 const leeN = s => { s = String(s).trim().replace('−', '-'); if (!s) return null; if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.'); const v = Number(s); return Number.isFinite(v) ? v : NaN; };
 const pkT = p => { const k = Math.floor((p + 5e-4) / 1000), r = p - k * 1000; return `${k}+${r.toFixed(Math.abs(r - Math.round(r)) < 5e-4 ? 0 : 3).padStart(Math.abs(r - Math.round(r)) < 5e-4 ? 3 : 7, '0').replace('.', ',')}`; };
 const RMIN = { 40: 50, 50: 85, 60: 130, 70: 190, 80: 265, 90: 350, 100: 450 }, SEC = { 40: [3.5, 1, .5], 50: [3.5, 1, .5], 60: [3.5, 1.5, .75], 70: [3.5, 1.5, .75], 80: [3.5, 1.5, 1], 90: [3.5, 1.5, 1], 100: [3.5, 2.5, 1] };
-const PASOS = ['Terreno', 'Planta', 'Alzado', 'Tierras', 'Planos'];
+const PASOS = ['Terreno', 'Planta', 'Alzado', 'Tierras', 'Drenaje', 'Planos'];
 const CLAVE = 'trazado31ic';
 
 /* ---- estado ---- */
-const nuevo = () => ({ vp: 60, vertices: [], rasante: null, tipo: { carril: 3.5, arcen: 1.5, berma: .75, cuneta: 1.5, firme: .55, tierra: .3, vehiculo: 10.1, desmonte: 1, terraplen: 1.5, bombeo: 2 }, paso: 20, cp: 1, datos: { titulo: '', centro: 'Máster ICCP - ULPGC', asignatura: '', autor: '', fecha: '', cartografia: '', sistema: 'REGCAN95 UTM 28N', equidistancia: 5 } });
+const nuevo = () => ({ vp: 60, vertices: [], rasante: null, dren: null, tipo: { carril: 3.5, arcen: 1.5, berma: .75, cuneta: 1.5, firme: .55, tierra: .3, vehiculo: 10.1, desmonte: 1, terraplen: 1.5, bombeo: 2 }, paso: 20, cp: 1, datos: { titulo: '', centro: 'Máster ICCP - ULPGC', asignatura: '', autor: '', fecha: '', cartografia: '', sistema: 'REGCAN95 UTM 28N', equidistancia: 5 } });
 let S = nuevo(), paso = 0, T = null, P = null, A = null, C = null, errP = '', errA = '', errC = '', capas = null, fich = null, docs = [], sel = 0, modo = '', ocupado = '', listo = false;
 const guardaLocal = () => { try { localStorage.setItem(CLAVE, JSON.stringify(S)); } catch { } };
 /* el archivo del terreno se conserva en este navegador */
@@ -16,7 +16,7 @@ const bd = (m, f) => new Promise(r => { try { const q = indexedDB.open(CLAVE, 1)
 
 /* ---- motor ---- */
 const base = new URLSearchParams(location.search).get('base');
-const W = new Worker('worker.js?v=3' + (base ? '&base=' + encodeURIComponent(base) : '')), esp = new Map(); let idn = 0;
+const W = new Worker('worker.js?v=4' + (base ? '&base=' + encodeURIComponent(base) : '')), esp = new Map(); let idn = 0;
 W.onmessage = ({ data: d }) => {
   if (d.paso) return avisa(d.paso);
   if (d.fallo) return avisa(`No se ha podido arrancar el motor de cálculo: ${d.fallo}. Comprueba la conexión y recarga la página.`, true);
@@ -31,7 +31,7 @@ async function conAviso(t, f) { avisa(t); document.querySelectorAll('#panel butt
 /* recálculo de la planta y del alzado: solo se envía el último cambio */
 let vivo = false, pend = false;
 async function recalcula() {
-  guardaLocal(); C = null; docs = []; if (!listo || !T) return; if (vivo) { pend = true; return; } vivo = true;
+  guardaLocal(); C = null; docs = []; if (paso > 3) { paso = 3; pinta(); } if (!listo || !T) return; if (vivo) { pend = true; return; } vivo = true;
   do {
     pend = false; errP = errA = '';
     if (S.vertices.length < 2) { P = A = null; errP = ''; continue; }
@@ -50,6 +50,14 @@ function ajustaRasante() { // los extremos siguen al eje y al terreno
   S.rasante = [{ pk: 0, z: S.libre ? r[0].z : P.zt[0], Kv: null }, ...i, { pk: L, z: S.libre ? r.at(-1).z : P.zt.at(-1), Kv: null }];
 }
 
+/* ---- drenaje: la mesa vive en un marco del mismo sitio y guarda su dibujo en S.dren ---- */
+window.PuenteDrenaje = { guarda(d) { S.dren = d; docs = []; avD = ''; guardaLocal(); } };
+let marco = null, dadoA = null;
+const abreMarco = () => marco ??= new Promise((ok, mal) => { const f = $('#dren'); f.onload = () => f.contentWindow.Drenaje ? ok(f.contentWindow.Drenaje) : mal(Error('no se ha podido abrir la mesa de drenaje')); f.src = 'drenaje/?v=4'; }).catch(e => { marco = null; throw e; });
+async function llevaDatos() { const D = await abreMarco(); if (dadoA !== C) { const c = C, r = await pide('drenaje', {}); if (c !== C) return D; D.recibe({ ...r, sintetico: !!T.sintetico }, S.dren); dadoA = c; } return D; }
+async function irDrenaje() { try { await llevaDatos(); } catch (e) { errC = e.message; ve(3); } }
+async function resumenDren() { if (!S.dren?.ents?.length) return null; const r = (await llevaDatos()).resumen(); if (r?.motivo) { avD = `El drenaje no se ha incluido: ${r.motivo}.`; return null; } return r; }
+
 /* ---- arranque y archivos ---- */
 async function arranca() {
   let s = null; try { s = JSON.parse(localStorage.getItem(CLAVE)); } catch { }
@@ -60,7 +68,7 @@ async function arranca() {
 }
 const mezcla = s => { const b = nuevo(); return { ...b, ...s, vp: RMIN[s.vp] ? s.vp : 60, vertices: (s.vertices || []).filter(v => isFinite(v.x) && isFinite(v.y)), tipo: { ...b.tipo, ...(s.tipo?.tierra == null && s.tipo ? { tierra: 0, vehiculo: 0 } : {}), ...s.tipo }, datos: { ...b.datos, ...s.datos } }; };
 async function ejemplo(limpio) {
-  await conAviso('Creando el terreno de ejemplo…', async () => { const r = await pide('terreno_ejemplo', {}); T = r; if (limpio) { S.vertices = r.vertices.map(v => ({ ...v })); S.rasante = null; } });
+  await conAviso('Creando el terreno de ejemplo…', async () => { const r = await pide('terreno_ejemplo', {}); T = r; if (limpio) { S.dren = null; S.vertices = r.vertices.map(v => ({ ...v })); S.rasante = null; } });
   fich = null; capas = null; encuadra(); await recalcula(); ve(limpio ? 1 : 0);
 }
 async function abreTerreno(file) {
@@ -78,7 +86,7 @@ let errT = '';
 async function terrenoNuevo(r) {
   T = r; bd('readwrite', o => o.put(fich, 'fichero')); encuadra();
   const g = T.rej, dentro = v => v.x > g.x0 && v.y > g.y0 && v.x < g.x0 + g.dx * g.nx && v.y < g.y0 + g.dx * g.ny;
-  if (S.vertices.length && !S.vertices.every(dentro)) { S.vertices = []; S.rasante = null; }
+  if (S.vertices.length && !S.vertices.every(dentro)) { S.dren = null; S.vertices = []; S.rasante = null; }
   await recalcula(); pinta();
 }
 async function creaMalla() {
@@ -212,16 +220,16 @@ const e = new DataView(new ArrayBuffer(14)); e.setUint32(10, o, true); D.push(Ui
 
 /* ---- interfaz ---- */
 function pasos() {
-  const d = [true, !!T, !!P?.zt, !!A, !!C]; $('#pasos').innerHTML = PASOS.map((t, i) => `<button type="button" data-ir="${i}" ${i === paso ? 'aria-current="step"' : ''} ${d[i] ? '' : 'disabled'}>${i + 1} ${t}</button>`).join('');
+  const d = [true, !!T, !!P?.zt, !!A, !!C, !!C]; $('#pasos').innerHTML = PASOS.map((t, i) => `<button type="button" data-ir="${i}" ${i === paso ? 'aria-current="step"' : ''} ${d[i] ? '' : 'disabled'}>${i + 1} ${t}</button>`).join('');
 }
-function ve(i) { paso = i; modo = ''; sel = i === 2 ? 1 : 0; pf = null; pinta(); $('aside').scrollTop = 0; dibuja(); }
+function ve(i) { if (i === 4) { if (!C) return; irDrenaje(); } paso = i; modo = ''; sel = i === 2 ? 1 : 0; pf = null; pinta(); $('aside').scrollTop = 0; dibuja(); }
 function herr() {
-  const h = $('#herr'); h.innerHTML = paso === 1 ? `<button data-modo aria-pressed="${!!modo}">Añadir vértices</button><button data-enc>Encuadrar</button>` : paso === 2 && S.rasante ? `<button data-modo aria-pressed="${!!modo}">Añadir vértice</button>` : paso === 0 || paso === 4 ? '<button data-enc>Encuadrar</button>' : '';
+  const h = $('#herr'); h.innerHTML = paso === 1 ? `<button data-modo aria-pressed="${!!modo}">Añadir vértices</button><button data-enc>Encuadrar</button>` : paso === 2 && S.rasante ? `<button data-modo aria-pressed="${!!modo}">Añadir vértice</button>` : paso === 0 || paso === 5 ? '<button data-enc>Encuadrar</button>' : '';
 }
 const campo = (id, t, v, ex = '') => `<label ${ex}>${t}<input inputmode="decimal" data-c="${id}" value="${v == null ? '' : String(v).replace('.', ',')}"></label>`;
 const texto = (id, t, v, ex = '') => `<label ${ex}>${t}<input data-t="${id}" value="${esc(v ?? '')}"></label>`;
 function pinta() {
-  pasos(); herr(); const q = $('#panel'), foco = document.activeElement?.dataset, y = $('aside').scrollTop; q.innerHTML = [pTerreno, pPlanta, pAlzado, pTierras, pPlanos][paso]();
+  const dr = paso === 4; $('#dren').hidden = !dr; $('#lienzo').hidden = $('aside').hidden = dr; pasos(); if (dr) return; herr(); const q = $('#panel'), foco = document.activeElement?.dataset, y = $('aside').scrollTop; q.innerHTML = [pTerreno, pPlanta, pAlzado, pTierras, null, pPlanos][paso]();
   if (ocupado) q.querySelectorAll('button').forEach(b => b.disabled = true);
   if (foco) for (const k of ['v', 'r', 'c', 't']) if (foco[k]) { q.querySelector(`[data-${k}="${CSS.escape(foco[k])}"]`)?.focus(); break; } $('aside').scrollTop = y; pintaNorma();
 }
@@ -251,15 +259,16 @@ function pAlzado() {
 function pTierras() {
   const t = S.tipo; return `<h2>Sección y tierras</h2><div class="g">${campo('carril', 'Carril (m)', t.carril)}${campo('arcen', 'Arcén (m)', t.arcen)}${campo('berma', 'Berma (m)', t.berma)}${campo('cuneta', 'Ancho de cuneta (m)', t.cuneta)}${campo('firme', 'Espesor de firme (m)', t.firme)}${campo('tierra', 'Tierra vegetal (m)', t.tierra)}${campo('vehiculo', 'Vehículo para sobreancho (m)', t.vehiculo)}${campo('bombeo', 'Bombeo (%)', t.bombeo)}${campo('desmonte', 'Talud desmonte (H por 1V)', t.desmonte)}${campo('terraplen', 'Talud terraplén (H por 1V)', t.terraplen)}${campo('paso', 'Perfiles cada (m)', S.paso)}${campo('cp', 'Coeficiente de paso', S.cp)}</div><p class="n">Firme, cuneta y tierra vegetal son valores de partida: cámbialos por los de tu proyecto. El vehículo se mide del frente al eje trasero (10,1 m, autobús rígido); con 0 no hay sobreancho.</p>
   ${errC ? `<p class="err">${esc(errC)}</p>` : ''}<div class="b"><button class="${C ? '' : 'p'}" data-cub>Calcular tierras y visibilidad</button></div>
-  ${C ? `<div class="vol"><span>Desmonte</span><b>${n(C.D, 0)} m³</b><span>Terraplén</span><b>${n(C.T, 0)} m³</b><span>${C.neto > 0 ? 'Sobran' : 'Faltan'}</span><b>${n(Math.abs(C.neto), 0)} m³</b>${C.V ? `<span>Tierra vegetal, aparte</span><b>${n(C.V, 0)} m³</b>` : ''}</div><label>Perfil dibujado<input type="range" id="cual" min="0" max="${C.S.length - 1}" value="${C.i}"></label><p class="n">También puedes arrastrar sobre el diagrama de masas.</p><button class="p" data-ir="4">Pasar a planos</button>` : ''}`;
+  ${C ? `<div class="vol"><span>Desmonte</span><b>${n(C.D, 0)} m³</b><span>Terraplén</span><b>${n(C.T, 0)} m³</b><span>${C.neto > 0 ? 'Sobran' : 'Faltan'}</span><b>${n(Math.abs(C.neto), 0)} m³</b>${C.V ? `<span>Tierra vegetal, aparte</span><b>${n(C.V, 0)} m³</b>` : ''}</div><label>Perfil dibujado<input type="range" id="cual" min="0" max="${C.S.length - 1}" value="${C.i}"></label><p class="n">También puedes arrastrar sobre el diagrama de masas.</p><button class="p" data-ir="4">Pasar a drenaje</button> <button data-ir="5">Ir a planos</button>` : ''}`;
 }
 function pPlanos() {
   const d = S.datos; return `<h2>Planos y anejos</h2><div class="g">${texto('titulo', 'Título del proyecto', d.titulo, 'class="l"')}${texto('autor', 'Autor', d.autor, 'class="l"')}${texto('centro', 'Centro', d.centro)}${texto('asignatura', 'Asignatura', d.asignatura)}${texto('fecha', 'Fecha', d.fecha)}${texto('sistema', 'Sistema de coordenadas', d.sistema)}${texto('cartografia', 'Cartografía', d.cartografia, 'class="l"')}${campo('equidistancia', 'Curvas de nivel cada (m)', d.equidistancia)}</div>
   ${errD ? `<p class="err">${esc(errD)}</p>` : ''}<div class="b"><button class="p" data-doc="planos">Crear planos</button><button data-doc="anejos">Crear anejos en Word</button><button data-doc="datos">Exportar datos y 3D</button></div>
-  <p class="n">Los planos salen en A3, en PDF y DXF. Tardan alrededor de un minuto, y algo más la primera vez. En los anejos, lo marcado en amarillo te toca completarlo.</p>
+  <p class="n">Los planos salen en A3, en PDF y DXF. Tardan alrededor de un minuto, y algo más la primera vez. En los anejos, lo marcado en amarillo te toca completarlo.</p>${pDren()}
   ${docs.length ? `<h3>Archivos creados</h3><ul class="arch">${docs.map((f, i) => `<li><a href="${f.url}" download="${esc(f.nombre)}">${esc(f.nombre)}</a> <span class="n">${n(f.t / 1024, 0)} kB</span></li>`).join('')}</ul><button data-zip>Descargar todo en un ZIP</button>` : ''}`;
 }
-let errD = '';
+let errD = '', avD = '';
+const pDren = () => { const k = S.dren?.ents?.filter(e => ['cuenca', 'cuneta', 'odt', 'arq'].includes(e.k)).length; return `${avD ? `<p class="avi">${esc(avD)}</p>` : ''}<p class="n">${k ? `Con el drenaje dibujado (${k} objetos) se añaden la planta de drenaje y su anejo.` : 'Si dibujas el drenaje en su paso, se añaden la planta de drenaje y su anejo.'}</p>`; };
 function pintaNorma() {
   const L = [...(P?.chk || []), ...(A?.chk || []), ...(C?.chk || [])], e = $('#norma'); if (!L.length) { e.innerHTML = '<h2>Norma 3.1-IC</h2><p class="n">Aquí verás qué cumple y qué no en cuanto haya un eje.</p>'; return; }
   const m = L.filter(q => q[0] === 'INCUMPLE'), a = L.filter(q => q[0] === 'AVISO' || q[0] === 'EXCEPCIONAL'), b = L.filter(q => q[0] === 'CUMPLE'), li = q => `<li class="${q[0]}"><b>${esc(q[1])}</b>: ${esc(q[2])}</li>`, pl = (k, s, p) => `${k} ${k === 1 ? s : p}`, ab = e.querySelector('details')?.open;
@@ -270,17 +279,17 @@ document.addEventListener('click', async e => {
   if (d.ir) ve(+d.ir); else if ('abrir' in d) $('#fter').click(); else if ('ejemplo' in d) { bd('readwrite', o => o.delete('fichero')); errT = ''; await ejemplo(true); } else if ('malla' in d) creaMalla();
   else if ('modo' in d) { modo = modo ? '' : 'pon'; herr(); } else if ('enc' in d) encuadra();
   else if (d.quita) { S.vertices.splice(+d.quita, 1); sel = 0; recalcula(); pinta(); dibuja(); } else if (d.quitar) { S.rasante.splice(+d.quitar, 1); recalcula(); }
-  else if ('borrav' in d) { if (confirm('¿Borrar el eje y la rasante?')) { S.vertices = []; S.rasante = null; await recalcula(); modo = 'pon'; pinta(); dibuja(); } }
+  else if ('borrav' in d) { if (confirm(S.dren?.ents?.length ? '¿Borrar el eje, la rasante y el drenaje?' : '¿Borrar el eje y la rasante?')) { S.dren = null; S.vertices = []; S.rasante = null; await recalcula(); modo = 'pon'; pinta(); dibuja(); } }
   else if ('prop' in d) { try { errA = ''; const r = await conAviso('Buscando la rasante…', () => pide('proponer', {})); S.rasante = r; S.libre = false; sel = 1; pf = null; await recalcula(); } catch (x) { errA = x.message; } pinta(); }
   else if ('cub' in d) { try { errC = ''; const r = await conAviso('Calculando perfiles, volúmenes y visibilidad…', () => pide('secciones', { tipo: S.tipo, paso: Math.max(5, S.paso || 20), cp: S.cp, datos: S.datos })); C = r; C.i = C.S.reduce((k, s, i) => s.D + s.T > C.S[k].D + C.S[k].T ? i : k, 0); } catch (x) { C = null; errC = x.message; } pinta(); dibuja(); }
-  else if (d.doc) { try { errD = ''; const f = await conAviso('Preparando los documentos…', () => pide('documentos', { parte: d.doc, datos: { ...S.datos, fecha: S.datos.fecha || new Date().toLocaleDateString('es-ES') } })); for (const q of f) { const o = docs.findIndex(x => x.nombre === q.nombre), r = { nombre: q.nombre, t: q.datos.length, datos: q.datos, url: URL.createObjectURL(new Blob([q.datos])) }; if (o >= 0) { URL.revokeObjectURL(docs[o].url); docs[o] = r; } else docs.push(r); } } catch (x) { errD = x.message; } pinta(); }
+  else if (d.doc) { try { errD = avD = ''; const dren = d.doc === 'datos' ? null : await resumenDren(); const f = await conAviso('Preparando los documentos…', () => pide('documentos', { parte: d.doc, dren, datos: { ...S.datos, fecha: S.datos.fecha || new Date().toLocaleDateString('es-ES') } })); for (const q of f) { const o = docs.findIndex(x => x.nombre === q.nombre), r = { nombre: q.nombre, t: q.datos.length, datos: q.datos, url: URL.createObjectURL(new Blob([q.datos])) }; if (o >= 0) { URL.revokeObjectURL(docs[o].url); docs[o] = r; } else docs.push(r); } } catch (x) { errD = x.message; } pinta(); }
   else if ('zip' in d) baja(zip(docs), nombre() + '.zip'); else if (b.id === 'guardar') baja(new Blob([JSON.stringify({ programa: CLAVE, version: 1, ...S }, null, 1)], { type: 'application/json' }), nombre() + '.json');
   else if (b.id === 'abrir') $('#fproy').click();
 });
 document.addEventListener('change', async e => {
   const t = e.target, d = t.dataset;
   if (t.id === 'fter') { if (t.files[0]) abreTerreno(t.files[0]); t.value = ''; return; }
-  if (t.id === 'fproy') { const f = t.files[0]; t.value = ''; if (!f) return; try { const j = JSON.parse(await f.text()); if (j.programa !== CLAVE) throw 0; S = mezcla(j); encuadra(); await recalcula(); ve(1); } catch { alert('Ese archivo no es un proyecto de esta herramienta.'); } return; }
+  if (t.id === 'fproy') { const f = t.files[0]; t.value = ''; if (!f) return; try { const j = JSON.parse(await f.text()); if (j.programa !== CLAVE) throw 0; S = mezcla(j); paso = 1; pinta(); encuadra(); await recalcula(); ve(1); } catch { alert('Ese archivo no es un proyecto de esta herramienta.'); } return; }
   if (t.id === 'vp') { S.vp = +t.value; [S.tipo.carril, S.tipo.arcen, S.tipo.berma] = SEC[S.vp]; }
   else if (t.id === 'libre') S.libre = t.checked;
   else if (t.id === 'cual') return;

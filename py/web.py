@@ -142,6 +142,23 @@ def secciones(a):
     return dict(S=o, D=V["D"], T=V["T"], Dc=V["Dc"], Tc=V["Tc"], V=V["V"], adel=pc, neto=V["D"] * cp - V["T"], chk=vis + sec)
 
 
+def drenaje(a):
+    """Terreno completo y secciones calculadas, para la mesa de drenaje."""
+    import base64
+    D = G.get("D")
+    if D is None:
+        raise ErrorTrazado("calcule antes las secciones en el paso Tierras")
+    e, t, c = D["ter"], D["t"], 1; dx, dy = float(e.x[1] - e.x[0]), float(e.y[1] - e.y[0])
+    if abs(dx - dy) > 1e-3 * dx:
+        raise ErrorTrazado("el drenaje necesita una malla de terreno cuadrada; remuestree el modelo en QGIS")
+    while e.Z[::c, ::c].size > 1.2e6:
+        c += 1
+    Z = e.Z[::c, ::c]; S = []
+    for s in D["S"]:
+        x, y, th, _ = D["eje"].en(s["pk"]); S.append([*_r([s["pk"], x, y, th, s["zr"]], 5), [_r(p, 3) for p in s["pol"]], round(float(s["b"]), 3), t.arcen])
+    return dict(nombre=e.nombre, cuneta=t.cuneta, sec=S, ter=dict(x0=float(e.x[0]), y0=float(e.y[0]), dx=dx * c, nx=Z.shape[1], ny=Z.shape[0], f32=base64.b64encode(np.ascontiguousarray(Z, "<f4").tobytes()).decode()))
+
+
 def documentos(a):
     import ezdxf
     from ezdxf.fonts import fonts
@@ -152,7 +169,7 @@ def documentos(a):
     if D is None:
         raise ErrorTrazado("calcule antes las secciones en el paso Tierras")
     D["datos"].update({k: v for k, v in a["datos"].items() if v not in (None, "")}); c = "/tmp/doc"; shutil.rmtree(c, ignore_errors=True)
-    parte = a["parte"]
+    parte = a["parte"]; D["dren"] = a.get("dren")
     if parte == "planos":
         PL.generar(D, c)
     elif parte == "anejos":

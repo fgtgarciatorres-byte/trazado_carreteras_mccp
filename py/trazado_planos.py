@@ -99,14 +99,16 @@ def tramos(L, m=340.0):
     return [(i * m, min(L, (i + 1) * m)) for i in range(n)]
 
 
-def planta(D):
+def planta(D, dren=None):
+    """Planos 1 y 2; con los resultados del drenaje, la planta de drenaje (plano 6)."""
     import contourpy
     from scipy.spatial import cKDTree
     eje, ter, S, t = D["eje"], D["ter"], D["S"], D["t"]
     P = Plano(D, {"CURVAS_NIVEL": (33, 5, "CONTINUOUS"), "CURVAS_MAESTRAS": (34, 18, "CONTINUOUS"), "COTAS_CURVAS": (34, 0, "CONTINUOUS"),
                   "EJE": (1, 35, "CONTINUOUS"), "PLATAFORMA": (7, 25, "CONTINUOUS"), "CABEZA_DESMONTE": (30, 18, "CONTINUOUS"), "PIE_TERRAPLEN": (94, 18, "CONTINUOUS"),
                   "TALUDES": (8, 0, "CONTINUOUS"), "PK": (7, 13, "CONTINUOUS"), "SINGULARES": (5, 13, "CONTINUOUS"), "VERTICES": (6, 9, "DASHED"),
-                  "CUADRICULA": (8, 0, "CONTINUOUS"), "GENERAL": (7, 18, "CONTINUOUS")})
+                  "CUADRICULA": (8, 0, "CONTINUOUS"), "GENERAL": (7, 18, "CONTINUOUS"),
+                  **({"CUENCAS": (140, 18, "DASHED"), "CUNETAS": (150, 35, "CONTINUOUS"), "OBRAS_TRANSVERSALES": (30, 35, "CONTINUOUS"), "ARQUETAS": (30, 25, "CONTINUOUS"), "ROTULOS_DRENAJE": (5, 13, "CONTINUOUS")} if dren else {})})
     ms = P.ms; eq = float(D["datos"].get("equidistancia", 1)); tr = cKDTree(D["xy"])
     cg = contourpy.contour_generator(ter.x, ter.y, np.ma.masked_invalid(ter.Z))
     for z in np.arange(math.ceil(np.nanmin(ter.Z) / eq) * eq, np.nanmax(ter.Z), eq):
@@ -168,8 +170,10 @@ def planta(D):
     q = D["xy"]; w_, U = np.linalg.eigh(np.cov(q.T)); u = U[:, 1] * (1 if U[:, 1] @ (q[-1] - q[0]) >= 0 else -1); th = math.degrees(math.atan2(u[1], u[0]))
     R = np.array([[u[0], u[1]], [-u[1], u[0]]]); g = q @ R.T; ce = (g.max(0) + g.min(0)) / 2 @ R; ext = np.ptp(g, axis=0) + 160
     E = next((e for e in (1000, 2000, 2500, 5000, 10000, 20000, 50000) if ext[0] / VW * 1000 <= e and ext[1] / VH * 1000 <= e), 100000)
-    l = P.hoja("1.1 Planta general", 1, "Planta general", f"1:{num(E, 0)}")
+    l = P.hoja("6.1 Drenaje general" if dren else "1.1 Planta general", 6 if dren else 1, "Planta general de drenaje" if dren else "Planta general", f"1:{num(E, 0)}")
     P.ventana(l, X0, YC, VW, VH, ce, E / 1000, -th, ["PK", "SINGULARES", "CUADRICULA", "COTAS_CURVAS", "TALUDES"]); norte(P, l, X1 - 18, Y1 - 22, -th)
+    if dren:
+        return _drenaje(P, D, dren)
     l = P.hoja("1.2 Alineaciones", 1, "Estado de alineaciones", "Sin escala"); P.texto(l, "ESTADO DE ALINEACIONES EN PLANTA", (X0 + 8, Y1 - 10), 4)
     cab = ["Tipo", "PK", "Longitud (m)", "X (m)", "Y (m)", "Azimut (gon)", "Radio (m)", "A"]; cx = [8, 55, 105, 150, 200, 255, 305, 350]; y = Y1 - 24; h = min(8, (VH - 60) / (len(eje.elementos) + 2))
     fil = [[e.tipo.capitalize(), fpk(e.pk).replace(".", ","), num(e.L, 3), num(e.x, 3).replace(".", ""), num(e.y, 3).replace(".", ""), num(TP.azimut_gon(e.th), 4),
@@ -182,12 +186,32 @@ def planta(D):
     for t_ in ("Radio positivo a derechas y negativo a izquierdas, en el sentido de PK crecientes.", f"Coordenadas {D['datos'].get('sistema', 'REGCAN95 UTM 28N')}. Equidistancia de curvas {num(eq, 0 if eq == int(eq) else 1)} m.",
                f"Cartografía: {D['datos'].get('cartografia', D['ter'].nombre)}."):
         y -= 6; P.texto(l, t_, (X0 + 8, y), 2.6)
-    # --- hojas de detalle
+    _detalle(P, eje, 2, "Planta de trazado")
+    return P
+
+
+def _detalle(P, eje, n, titulo, congelar=("GENERAL",)):
     for i, (a, z) in enumerate(tramos(eje.longitud)):
         q = np.array([eje.en(s)[:2] for s in np.linspace(a, z, 40)]); th = math.degrees(math.atan2(*(q[-1] - q[0])[::-1])); r = math.radians(-th)
         R = np.array([[math.cos(r), -math.sin(r)], [math.sin(r), math.cos(r)]]); g = q @ R.T; ce = (g.max(0) + g.min(0)) / 2 @ R
-        l = P.hoja(f"2.{i+1} Planta", 2, "Planta de trazado", "1:1.000"); P.ventana(l, X0, YC, VW, VH, ce, 1, -th, ["GENERAL"]); norte(P, l, X1 - 18, Y1 - 22, -th)
+        l = P.hoja(f"{n}.{i+1 if n == 2 else i+2} Planta", n, titulo, "1:1.000"); P.ventana(l, X0, YC, VW, VH, ce, 1, -th, list(congelar)); norte(P, l, X1 - 18, Y1 - 22, -th)
         P.texto(l, f"PK {fpk(a)[:-4]} a {fpk(z)[:-4]}", (X0 + 4, Y1 - 7), 3.5)
+
+
+def _drenaje(P, D, R):
+    ms = P.ms; T = lambda s, p, h=2.5, rot=0: P.texto(ms, s, p, h, TA.MIDDLE_LEFT, rot, "ROTULOS_DRENAJE")
+    for c in R["cuencas"]:
+        ms.add_lwpolyline(c["pts"], close=True, dxfattribs={"layer": "CUENCAS"}); x, y = np.mean(c["pts"], 0)
+        P.texto(ms, c["nom"], (x, y + 7), 9, TA.MIDDLE_CENTER, 0, "CUENCAS"); P.texto(ms, f"Q100 = {num(c['Q'])} m³/s", (x, y - 7), 7, TA.MIDDLE_CENTER, 0, "CUENCAS")
+    for c in R["cunetas"]:
+        ms.add_lwpolyline(c["pts"], dxfattribs={"layer": "CUNETAS"}); p = np.array(c["pts"]); k = max(1, len(p) // 2); d = p[k] - p[k-1]; a = math.degrees(math.atan2(d[1], d[0])); a = a - 180 if a > 90 else a + 180 if a <= -90 else a
+        lado = -1 if c["lado"] == "derecha" else 1; q = p[k] + lado * 5 * np.array([-d[1], d[0]]) / max(1e-9, np.hypot(*d)); P.texto(ms, c["nom"], tuple(q), 2.5, TA.MIDDLE_CENTER, a, "ROTULOS_DRENAJE")
+    for o in R["odt"]:
+        ms.add_lwpolyline(o["pl"], close=True, dxfattribs={"layer": "OBRAS_TRANSVERSALES"}); a, b = np.array(o["pts"][0][:2]), np.array(o["pts"][1][:2]); u = (a - b) / max(1e-9, np.hypot(*(a - b))); q = a + u * 4; g = math.degrees(math.atan2(u[1], u[0])); inv = not -90 < g <= 90
+        P.texto(ms, o["rot"], tuple(q), 3, TA.MIDDLE_RIGHT if inv else TA.MIDDLE_LEFT, g - 180 if inv else g, "ROTULOS_DRENAJE")
+    for r in R["arq"]:
+        x, y = r["p"][:2]; ms.add_lwpolyline([(x-.6, y-.6), (x+.6, y-.6), (x+.6, y+.6), (x-.6, y+.6)], close=True, dxfattribs={"layer": "ARQUETAS"}); T(r["nom"], (x + 1.5, y + 1.5))
+    _detalle(P, D["eje"], 6, "Planta de drenaje", ("GENERAL", "SINGULARES", "VERTICES"))
     return P
 
 
@@ -340,11 +364,13 @@ def pdf(planos, ruta):
 def generar(D, carpeta, con_pdf=True):
     """Escribe los DXF y el PDF; devuelve {numero de plano: hojas}."""
     os.makedirs(carpeta, exist_ok=True)
-    L = [planta(D), longitudinal(D), seccion_tipo(D), transversales(D)]; tot = {}
+    L = [planta(D), longitudinal(D), seccion_tipo(D), transversales(D)]; N = ["1-2_planta", "3_longitudinal", "4_seccion_tipo", "5_transversales"]; tot = {}
+    if D.get("dren"):
+        L.append(planta(D, D["dren"])); N.append("6_drenaje")
     for P in L:
         for h in P.hojas:
             tot.setdefault(h[1], []).append((id(P), h[0].name))
-    for P, n in zip(L, ("1-2_planta", "3_longitudinal", "4_seccion_tipo", "5_transversales")):
+    for P, n in zip(L, N):
         P.cajetines(tot)
         if "Layout1" in P.doc.layouts.names():
             P.doc.layouts.delete("Layout1")

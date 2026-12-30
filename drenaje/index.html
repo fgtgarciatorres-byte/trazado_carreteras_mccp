@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mesa CAD de drenaje</title>
+<link rel="stylesheet" href="estilo.css?v=4"></head><body>
+<header><h1>Drenaje 5.2-IC</h1><a id="tra" href="../">Ir a Trazado</a><div id="menu"><button data-m="abrir">Abrir</button><button data-m="guardar" data-solo>Guardar proyecto</button><button data-m="dxf">Exportar DXF</button><button data-c="H" title="Ctrl+Z">Deshacer</button><button data-c="RE" title="Ctrl+Y">Rehacer</button><button data-m="nuevo" data-solo>Volver al ejemplo</button></div><input type="file" id="arch" accept=".json,.asc,.txt,.dxf" hidden></header>
+<div id="viejo" role="alert" hidden><span>La carretera ha cambiado desde que se calcularon las cunetas y obras.</span><button data-act>Actualizar el drenaje</button></div>
+<main><div id="herr" role="toolbar" aria-label="Herramientas"></div>
+<div id="mesa"><canvas id="cv" tabindex="0" aria-label="Plano de drenaje"></canvas><div id="nota" role="status"></div></div>
+<form id="ord"><div id="hist" aria-live="polite"></div><label for="ent" id="pide">Orden:</label><input id="ent" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="escribe una orden o elige una herramienta"><div id="pie"><button type="button" id="bref" aria-pressed="true" title="F3">Referencia</button><button type="button" id="bort" aria-pressed="false" title="F8">Orto</button><button type="button" data-c="E">Ver todo</button><span id="xy"></span></div></form>
+<aside><nav role="tablist"><button data-p="prop">Propiedades</button><button data-p="capas">Capas</button><button data-p="datos">Lluvia y suelo</button><button data-p="norma">Norma</button></nav><div id="panel"></div></aside></main>
+<script src="motor.js?v=4"></script><script src="cad.js?v=4"></script></body></html>

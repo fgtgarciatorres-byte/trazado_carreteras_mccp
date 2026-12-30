@@ -226,5 +226,51 @@ def anejo_tierras(D, ruta):
     d.guardar(ruta)
 
 
+def anejo_drenaje(D, ruta):
+    R = D["dren"]; q = R["d"]; d = Doc(D, "Anejo de drenaje"); n3 = lambda v: num(v, 3 if v < .1 else 2); C, U, O = R["cuencas"], R["cunetas"], R["odt"]; Pk = lambda v: pk(v) if v is not None else "—"
+    d.h("Objeto"); d.p("Este anejo recoge el cálculo de los caudales de proyecto y el dimensionamiento del drenaje superficial: cunetas de plataforma y márgenes y obras de drenaje transversal.")
+    d.h("Normativa y criterios")
+    d.li(["Norma 5.2-IC Drenaje superficial (Orden FOM/298/2016, con la corrección de errores de 2016, la Orden FOM/185/2017 y la Resolución de 26 de marzo de 2018). Los números de tabla y epígrafe citados son los de esta norma.",
+          "Períodos de retorno: 25 años en plataforma y márgenes y 100 años en drenaje transversal (1.3.2). [Completar: conformidad de la Administración Hidráulica con el período de retorno del drenaje transversal.]",
+          "Las obras transversales se calculan con control de entrada y de salida según las ecuaciones de la FHWA (HDS-5), con salida libre. La norma pide la curva característica pero no fija la fórmula.",
+          "La ladera situada por encima de los desmontes no vierte a las cunetas de pie. [Completar: cunetas de coronación.]"])
+    d.h("Caudales"); d.h("Datos de partida", 2)
+    if q.get("ejemplo"):
+        d.p("[Completar: los datos de lluvia de este cálculo son inventados, solo para practicar. Hay que sustituirlos por los de un estudio de precipitaciones y volver a calcular.]")
+    d.tabla("Datos de lluvia y suelo", ["Dato", "Valor", "Referencia"], [("Precipitación diaria, 25 años (mm)", num(q["Pd25"], 1), "Epígrafe 2.2.2.2"), ("Precipitación diaria, 100 años (mm)", num(q["Pd100"], 1), "Epígrafe 2.2.2.2"), ("Índice de torrencialidad", num(q["i1"], 0), "Figura 2.4"), ("Umbral de escorrentía inicial, terreno (mm)", num(q["P0t"], 1), "Tabla 2.3"), ("Umbral de escorrentía, pavimento (mm)", num(q["P0p"], 1), "Tabla 2.3"),
+             ("Corrector del umbral, plataforma y márgenes", num(q["b25"]), "Epígrafe 2.2.3.4"), ("Corrector del umbral, drenaje transversal", num(q["b100"]), "Epígrafe 2.2.3.4"), ("Coeficiente de flujo difuso", num(q["ndif"], 3), "Tabla 2.1")], [8, 3.5, 4.5])
+    d.p(("Fuente de la precipitación: " + q["fuente"] + "." if q.get("fuente") else "[Completar: fuente de la precipitación, años de la serie y función de distribución ajustada.]") + " [Completar: justificación del umbral de escorrentía, del grupo de suelo y del coeficiente corrector. La norma no da valores del corrector para Canarias.]")
+    if C:
+        d.h("Cuencas", 2); d.p("Los caudales se obtienen con el método racional (2.2). El factor de intensidad se calcula solo con el índice de torrencialidad (Fa). [Completar: contraste con curvas IDF de un pluviógrafo próximo, si las hay (Fb).]")
+        d.tabla("Cuencas y caudales a 100 años", ["Cuenca", "Área (ha)", "Longitud (m)", "Pendiente (%)", "tc (min)", "P0 (mm)", "C", "I (mm/h)", "Q (m³/s)"], [(c["nom"], num(c["A"]*100), num(c["L"], 0), num(c["J"]*100, 1), num(c["tc"]*60, 1), num(c["P0"], 1), num(c["C"]), num(c["I"], 1), n3(c["Q"])) for c in C], [1.7, 1.8, 2, 2, 1.7, 1.7, 1.5, 1.8, 1.8], 8.5)
+    if U:
+        d.h("Drenaje de plataforma y márgenes"); d.p("Las cunetas se comprueban por tramos en régimen uniforme con la fórmula de Manning: capacidad a sección llena, velocidad máxima y resguardo de la calzada (3.2.2 y 3.4.5). La tabla da el valor más desfavorable de cada cuneta.")
+        d.tabla("Cunetas", ["Cuneta", "Margen", "PK inicial", "PK final", "Pendiente (%)", "Q (l/s)", "Calado (cm)", "v (m/s)", "Resultado"], [(c["nom"], c["lado"].capitalize() or "—", Pk(c["pk"] and c["pk"][0]), Pk(c["pk"] and c["pk"][1]), f"{num(c['i'][0]*100, 1)} a {num(c['i'][1]*100, 1)}", num(c["Q"]*1000, 0), num(c["y"]*100, 1), num(c["v"]), "INCUMPLE" if c["mal"] else "CUMPLE") for c in U], [1.5, 1.9, 1.9, 1.9, 2.1, 1.4, 1.6, 1.5, 2.2], 8.5)
+        d.p("[Completar: punto de vertido de cada cuneta, bajantes y arquetas.]")
+    if O:
+        d.h("Drenaje transversal"); d.p("Cada obra se comprueba con la dimensión mínima de la tabla 4.1 y las condiciones del epígrafe 4.4.4: altura de agua a la entrada, tipo de control, resguardo hasta la plataforma y velocidad.")
+        d.tabla("Obras de drenaje transversal", ["Obra", "PK", "Cuenca", "Sección", "Longitud (m)", "Pendiente (%)", "Q (m³/s)", "Agua a la entrada (m)", "v (m/s)", "Resultado"], [(o["nom"], Pk(o["pk"]), o["cuenca"] or "—", o["sec"], num(o["L"], 1), num(o["J"]*100), n3(o["Q"]) if o["Q"] else "—", num(o["HE"]) if o["HE"] is not None else "—", num(o["v"]) if o["v"] is not None else "—", "INCUMPLE" if o["mal"] else "CUMPLE") for o in O], [1.2, 1.6, 1.4, 2.9, 1.6, 1.7, 1.4, 1.6, 1.2, 2], 8)
+        V = [o for o in O if o["curva"]]
+        for i in range(0, len(V), 4):
+            g = V[i:i+4]; import matplotlib.pyplot as plt; ejes(1); plt.close("all"); f, a = plt.subplots((len(g) + 1) // 2, 2, figsize=(7.6, 2.5 * ((len(g) + 1) // 2)), layout="constrained", squeeze=False)
+            for x, o in zip(a.flat, g):
+                x.plot(*zip(*o["curva"]), color="#1f5f99"); x.axhline(1.2 * o["H"], color="#c0261f", ls="--", lw=.9); x.plot(o["Q"], o["HE"], "o", color="#c0261f", ms=4); x.set_title(f"{o['nom']}: {o['sec']}", fontsize=9); x.set(xlabel="Q (m³/s)", ylabel="Agua a la entrada (m)", xlim=(0, None), ylim=(0, None))
+                for ax in (x.xaxis, x.yaxis): ax.set_major_formatter(lambda v, _: num(v, 1))
+            for x in a.flat[len(g):]: x.axis("off")
+            d.fig(f, "Curvas características de las obras. En trazos, 1,2 veces la altura; el punto es el caudal de proyecto")
+        d.p("[Completar: sobreelevación respecto al cauce natural, protección contra la erosión a la salida y cálculo estructural.]")
+    K = [k for k in R["K"] if k[0] != "CUMPLE"]; d.h("Incidencias pendientes")
+    if K: comprobaciones(d, "Incumplimientos y avisos", K); d.p("[Completar: corrección o justificación de cada punto.]")
+    else: d.p("No hay incumplimientos ni avisos en lo comprobado.")
+    d.h("Mediciones"); M = {}
+    for c in U: k = f"Cuneta {c['sec'].lower()}, {c['mat'].lower()}"; M[k] = M.get(k, 0) + c["largo"]
+    for o in O: k = o["sec"].split(" × ", 1)[1] if o["num"] > 1 else o["sec"]; M[k] = M.get(k, 0) + o["L"] * o["num"]
+    d.tabla("Mediciones del drenaje", ["Unidad", "Medición"], [(k, f"{num(v, 1)} m") for k, v in M.items()] + ([("Arqueta", f"{len(R['arq'])} ud")] if R["arq"] else []), [11, 5])
+    d.p("La longitud de las obras es la del conducto, sin embocaduras. [Completar: embocaduras, bajantes, colectores y sumideros.]")
+    d.guardar(ruta)
+
+
 def generar(D, carpeta):
+    if D.get("dren"):
+        anejo_drenaje(D, os.path.join(carpeta, "anejo_drenaje.docx"))
     anejo_trazado(D, os.path.join(carpeta, "anejo_trazado.docx")); anejo_tierras(D, os.path.join(carpeta, "anejo_movimiento_tierras.docx"))
